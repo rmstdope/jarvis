@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import type { WebEnv } from "./webEnv.ts";
 import { boot, button, emptyBrowse, go, ITEM, q, qa, text, type } from "./webBoot.ts";
+import { editorOf } from "../web/src/editor/richtext.ts";
 
 let env: WebEnv;
 afterEach(() => env.restore());
@@ -244,27 +245,96 @@ describe("Browse & search", () => {
 });
 
 describe("Capture", () => {
-  const draft = () => qa(".jv-write input, .jv-write textarea") as (HTMLInputElement | HTMLTextAreaElement)[];
-  test("a blank page: title and text, greyed out until both are filled; the cursor starts on the title", async () => {
+  const titleField = () => q(".jv-wt") as HTMLInputElement;
+  const rich = () => editorOf(q(".jv-write .jv-rich"))!;
+  const write = (s: string) => { const v = rich().view; v.dispatch(v.state.tr.insertText(s, v.state.doc.content.size - 1)); };
+  const area = () => q(".jv-write .jv-edit") as HTMLElement;
+  const ok = (e: WebEnv) => { e.routes.set("POST /api/capture", () => ({ json: { id: "I1", status: "created" } })); e.routes.set("GET /api/item/I1", () => ({ json: { item: ITEM, edges: [] } })); };
+  test("a blank page: title and the formatted editor, greyed out until both are filled; the cursor starts on the title", async () => {
     env = await boot("#/capture");
-    const [title, body] = draft();
-    expect(document.activeElement).toBe(title);
-    expect(title.placeholder).toBe("Title");
-    expect(body.placeholder).toBe("Paste or write anything…");
+    expect(document.activeElement).toBe(titleField());
+    expect(titleField().placeholder).toBe("Title");
+    expect(q(".jv-write textarea")).toBeNull();
+    expect(qa(".jv-write .jv-tb > button").map((b) => b.getAttribute("title"))).toEqual(["Text style", "Bold (⌘B)", "Italic (⌘I)", "Strikethrough", "Bulleted list", "Numbered list", "Checklist", "Link (⌘K)", "Code", "Quote"]);
+    // CSS attr() reads the element its pseudo-element belongs to, so the words and the rule must meet on it
+    expect((q(".jv-write .jv-edit .ProseMirror") as HTMLElement).dataset.placeholder).toBe("Paste or write anything…");
+    expect((await Bun.file("web/src/styles.css").text())).toContain(".jv-edit.jv-blank .ProseMirror::before { content:attr(data-placeholder);");
+    expect(area().classList.contains("jv-blank")).toBe(true);
     expect(text(".jv-write .jv-whint")).toBe("⌘/Ctrl+Enter to capture");
     const btn = button("Capture") as HTMLButtonElement;
     expect(btn.disabled).toBe(true);
-    type(title, "T");
+    write("B");
     expect(btn.disabled).toBe(true);
-    type(body, "B");
+    expect(area().classList.contains("jv-blank")).toBe(false);
+    type(titleField(), "T");
     expect(btn.disabled).toBe(false);
+    rich().setMarkdown("");
+    write(" ");
+    expect(btn.disabled).toBe(true);
+  });
+  test("a formatting button with no words keeps Capture greyed out", async () => {
+    env = await boot("#/capture");
+    type(titleField(), "T");
+    q('.jv-tb > button[title="Bulleted list"]').click();
+    expect((button("Capture") as HTMLButtonElement).disabled).toBe(true);
+    expect(area().classList.contains("jv-blank")).toBe(false);
+  });
+  test("nothing is created until Capture; the formatting is what is posted and kept in the draft", async () => {
+    env = await boot("#/capture", { setup: ok });
+    type(titleField(), "List"); write("alpha");
+    q('.jv-tb > button[title="Checklist"]').click();
+    await env.tick(1200);
+    expect(env.calls.some((c) => c.method === "POST")).toBe(false);
+    expect(JSON.parse(localStorage.getItem("jv.capture")!)).toEqual({ title: "List", md: "- [ ] alpha" });
+    await go(env, "#/browse");
+    await go(env, "#/capture");
+    expect(rich().getMarkdown()).toBe("- [ ] alpha");
+    button("Capture")!.click();
+    await env.tick(80);
+    expect(env.calls.find((c) => c.path === "/api/capture")!.body).toEqual({ source: "paste", title: "List", body: "- [ ] alpha" });
+  });
+  test("typing while a capture is under way cannot send a second one", async () => {
+    let release = () => {};
+    env = await boot("#/capture", { setup: (e) => { ok(e); e.routes.set("POST /api/capture", () => new Promise((r) => { release = () => r({ json: { id: "I1", status: "created" } }); })); } });
+    type(titleField(), "T"); write("B");
+    button("Capture")!.click();
+    write(" more");
+    expect((button("Capturing…") as HTMLButtonElement).disabled).toBe(true);
+    release();
+    await env.tick(80);
+  });
+  test("leaving the page lets go of the editor at the next key press", async () => {
+    env = await boot("#/capture");
+    const left = rich().view;
+    await go(env, "#/browse");
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true }));
+    expect(left.isDestroyed).toBe(true);
+  });
+  test("a plain draft left by the old text box comes back as written", async () => {
+    env = await boot("#/browse");
+    localStorage.setItem("jv.capture", JSON.stringify({ title: "Old", text: "Hello\n\n- a" }));
+    await go(env, "#/capture");
+    expect(rich().getMarkdown()).toBe("Hello\n\n- a");
+  });
+  test("a pasted log lands in a code block with every space kept", async () => {
+    env = await boot("#/capture");
+    const log = "Boom\n    at a.B(B.java:1)\n        ... 12 more";
+    expect(rich().paste(log)).toBe(true);
+    expect(rich().getMarkdown()).toBe("```\n" + log + "\n```");
+  });
+  test("a draft left by the plain text box comes back, a log in a code block", async () => {
+    const log = "Boom\n    at a.B(B.java:1)\n    at a.C(C.java:2)";
+    env = await boot("#/browse");
+    localStorage.setItem("jv.capture", JSON.stringify({ title: "Old", text: log }));
+    await go(env, "#/capture");
+    expect(titleField().value).toBe("Old");
+    expect(rich().getMarkdown()).toBe("```\n" + log + "\n```");
   });
   test("capturing opens the item with the message; the draft is cleared", async () => {
     env = await boot("#/capture", { setup: (e) => { e.routes.set("POST /api/capture", () => ({ json: { id: "I1", status: "created" } })); e.routes.set("GET /api/item/I1", () => ({ json: { item: ITEM, edges: [] } })); } });
-    const [title, body] = draft();
-    type(title, "My note"); type(body, "Hello");
-    expect(JSON.parse(localStorage.getItem("jv.capture")!)).toEqual({ title: "My note", text: "Hello" });
-    q(".jv-write").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true }));
+    type(titleField(), "My note"); write("Hello");
+    expect(JSON.parse(localStorage.getItem("jv.capture")!)).toEqual({ title: "My note", md: "Hello" });
+    rich().view.dom.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true }));
     await env.tick(80);
     expect(env.calls.find((c) => c.path === "/api/capture")!.body).toEqual({ source: "paste", title: "My note", body: "Hello" });
     expect(text(".toast")).toBe("Captured: My note");
@@ -273,26 +343,26 @@ describe("Capture", () => {
   });
   test("⌘/Ctrl+Enter captures from outside the form too", async () => {
     env = await boot("#/capture", { setup: (e) => { e.routes.set("POST /api/capture", () => ({ json: { id: "I1", status: "created" } })); e.routes.set("GET /api/item/I1", () => ({ json: { item: ITEM, edges: [] } })); } });
-    type(draft()[0], "T"); type(draft()[1], "B");
+    type(titleField(), "T"); write("B");
     document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true }));
     await env.tick(80);
     expect(env.calls.some((c) => c.path === "/api/capture")).toBe(true);
   });
   test("a failure keeps the text and says so; a half-written draft survives leaving the page", async () => {
     env = await boot("#/capture", { setup: (e) => e.routes.set("POST /api/capture", () => ({ status: 500, json: { error: "repo locked" } })) });
-    const [title, body] = draft();
-    type(title, "T"); type(body, "B");
+    type(titleField(), "T"); write("B");
     button("Capture")!.click();
     await env.tick(60);
     expect(text(".jv-errbox")).toContain("Couldn't capture this.");
     expect(text(".jv-errbox")).toContain("repo locked");
     expect(text(".jv-errbox")).toContain("Your text is still here.");
-    expect(draft()[0].value).toBe("T");
+    expect(titleField().value).toBe("T");
+    expect(rich().getMarkdown()).toBe("B");
     await go(env, "#/browse");
     await go(env, "#/capture");
-    expect(draft()[1].value).toBe("B");
+    expect(rich().getMarkdown()).toBe("B");
   });
-  test("the text box fills the window's height and scrolls inside itself, not the page (jv-hzh)", async () => {
+  test("the editor fills the window's height and scrolls inside itself, not the page (jv-hzh)", async () => {
     env = await boot("#/capture");
     const st = document.createElement("style");
     st.textContent = (await import("node:fs")).readFileSync("web/src/styles.css", "utf8");
@@ -304,7 +374,7 @@ describe("Capture", () => {
     expect([v.display, v.flexDirection, v.height]).toEqual(["flex", "column", "100%"]);
     const form = css(".jv-write");
     expect([form.display, form.flexDirection, form.flexGrow, form.minHeight]).toEqual(["flex", "column", "1", "0"]);
-    const body = css(".jv-write textarea");
-    expect([body.flexGrow, body.resize, body.overflowY]).toEqual(["1", "none", "auto"]);
+    const body = css(".jv-write .jv-edit");
+    expect([body.flexGrow, body.overflowY]).toEqual(["1", "auto"]);
   });
 });
