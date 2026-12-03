@@ -344,3 +344,4 @@ html, body { height:100%; } #app { height:100%; }
 .jv-edconfirm span { flex:1; min-width:200px; }
 .jv-edhint { text-align:right; font:12px var(--sans); color:var(--muted); margin-top:8px; }
 .jv-stale { display:block; margin-top:4px; font:12px var(--sans); color:var(--muted); }
+.jv-edit li p { margin:0; }
