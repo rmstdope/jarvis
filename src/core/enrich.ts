@@ -141,7 +141,7 @@ export async function enrich(dataDir: string, router: Router | null, opts: Enric
     const resolver = new EntityResolver(dataDir, loadGlossary(dataDir), author, (await embedder.available()) ? embedder : null, db);
     let changed = false;
     for (const id of pending) {
-      const doc = readDocFile(dataDir, id);
+      let doc = readDocFile(dataDir, id);
       if (!doc) {
         result.details.push({ id, status: "failed", reason: "file missing" });
         result.failed++;
@@ -163,6 +163,18 @@ export async function enrich(dataDir: string, router: Router | null, opts: Enric
           if (!isEntityKind(m.kind)) continue;
           const e = await resolver.resolve(m.name, m.kind, doc.frontmatter.author);
           mentions.push({ name: m.name, kind: m.kind, entity: e.id });
+        }
+        // The model call is slow: the user may have edited the note meanwhile. Never write the old text back.
+        const now = readDocFile(dataDir, id);
+        if (!now || now.body !== doc.body || now.frontmatter.title !== doc.frontmatter.title) {
+          result.skipped++;
+          result.details.push({ id, status: "skipped", reason: "changed while enriching" });
+          continue;
+        }
+        doc = now;
+        if (doc.frontmatter.metadata?.summary_of !== undefined) {
+          const { summary_of: _stale, ...rest } = doc.frontmatter.metadata;
+          doc.frontmatter.metadata = rest;
         }
         doc.frontmatter.summary = ex.summary;
         doc.frontmatter.tags = dedupeTags(ex.tags);
