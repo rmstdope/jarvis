@@ -293,6 +293,29 @@ describe("Capture", () => {
     await env.tick(80);
     expect(env.calls.find((c) => c.path === "/api/capture")!.body).toEqual({ source: "paste", title: "List", body: "- [ ] alpha" });
   });
+  test("typing while a capture is under way cannot send a second one", async () => {
+    let release = () => {};
+    env = await boot("#/capture", { setup: (e) => { ok(e); e.routes.set("POST /api/capture", () => new Promise((r) => { release = () => r({ json: { id: "I1", status: "created" } }); })); } });
+    type(titleField(), "T"); write("B");
+    button("Capture")!.click();
+    write(" more");
+    expect((button("Capturing…") as HTMLButtonElement).disabled).toBe(true);
+    release();
+    await env.tick(80);
+  });
+  test("leaving the page lets go of the editor at the next key press", async () => {
+    env = await boot("#/capture");
+    const left = rich().view;
+    await go(env, "#/browse");
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true }));
+    expect(left.isDestroyed).toBe(true);
+  });
+  test("a plain draft left by the old text box comes back as written", async () => {
+    env = await boot("#/browse");
+    localStorage.setItem("jv.capture", JSON.stringify({ title: "Old", text: "Hello\n\n- a" }));
+    await go(env, "#/capture");
+    expect(rich().getMarkdown()).toBe("Hello\n\n- a");
+  });
   test("a pasted log lands in a code block with every space kept", async () => {
     env = await boot("#/capture");
     const log = "Boom\n    at a.B(B.java:1)\n        ... 12 more";

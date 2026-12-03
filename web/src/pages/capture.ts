@@ -22,13 +22,14 @@ export async function viewCapture(ctx: Ctx): Page {
   const btn = h("button", { type: "submit", class: "primary" }, "Capture");
   const problem = h("div");
   const ready = () => !!title.value.trim() && body.hasText();
-  const paint = () => { btn.disabled = !ready(); };
+  let sending = false;
+  const paint = () => { btn.disabled = sending || !ready(); };
   const remember = () => { setJson(KEY_CAPTURE, { title: title.value, md: body.getMarkdown() }); paint(); };
   title.addEventListener("input", remember);
   async function submit(): Promise<void> {
     if (btn.disabled) return;
     const t = title.value.trim();
-    btn.disabled = true; btn.textContent = "Capturing…"; problem.replaceChildren();
+    sending = true; paint(); btn.textContent = "Capturing…"; problem.replaceChildren();
     try {
       const r = await api.capture(t, body.getMarkdown());
       delPref(KEY_CAPTURE);
@@ -36,13 +37,13 @@ export async function viewCapture(ctx: Ctx): Page {
       location.hash = `#/item/${r.id}`;
     } catch (e) {
       problem.replaceChildren(errorBox("Couldn't capture this.", (e as Error).message, undefined, "Your text is still here."));
-      btn.textContent = "Capture"; paint();
+      sending = false; btn.textContent = "Capture"; paint();
     }
   }
   const form = h("form", { class: "jv-write", onSubmit: (e: Event) => { e.preventDefault(); void submit(); }, onKeydown: (e: KeyboardEvent) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void submit(); } } },
     title, h("hr", {}), body.el, problem, h("div", { class: "jv-wfoot" }, h("span", { class: "jv-whint" }, "⌘/Ctrl+Enter to capture"), btn));
   const anywhere = (e: KeyboardEvent): void => {
-    if (!form.isConnected) { document.removeEventListener("keydown", anywhere); return; }
+    if (!form.isConnected) { document.removeEventListener("keydown", anywhere); body.destroy(); return; }
     if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !form.contains(e.target as Node)) { e.preventDefault(); void submit(); }
   };
   document.addEventListener("keydown", anywhere);
