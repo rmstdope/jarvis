@@ -15,6 +15,8 @@ export interface RichText {
   el: HTMLElement;
   view: EditorView;
   getMarkdown(): string;
+  /** True when there is something to read: words, an image or a block such as a table, not formatting alone. */
+  hasText(): boolean;
   /** Replace the whole text without reporting a change. */
   setMarkdown(markdown: string): void;
   focus(): void;
@@ -103,7 +105,8 @@ function itemView(node: Node, view: EditorView, getPos: () => number | undefined
   };
 }
 
-export function createRichText(o: { markdown: string; onChange(): void }): RichText {
+/** `placeholder` shows while the editor holds one empty paragraph. */
+export function createRichText(o: { markdown: string; placeholder?: string; onChange(): void }): RichText {
   const item = nodes.list_item!;
   const keys: Record<string, Command> = { ...baseKeymap };
   delete keys["Mod-Enter"]; // Done, handled by the page
@@ -134,7 +137,7 @@ export function createRichText(o: { markdown: string; onChange(): void }): RichT
   };
   const view: EditorView = new EditorView(area, {
     state: stateFor(o.markdown),
-    attributes: { "aria-label": "Text", role: "textbox", "aria-multiline": "true" },
+    attributes: { "aria-label": "Text", role: "textbox", "aria-multiline": "true", ...(o.placeholder ? { "data-placeholder": o.placeholder, "aria-placeholder": o.placeholder } : {}) },
     nodeViews: { list_item: itemView },
     dispatchTransaction(tr) {
       view.updateState(view.state.apply(tr));
@@ -207,7 +210,11 @@ export function createRichText(o: { markdown: string; onChange(): void }): RichT
     button("Code", "</>", () => run(toggleCode), (s) => s.selection.$from.parent.type === nodes.code_block || markActive(s, marks.code!)),
     button("Quote", "❝", () => run(inQuote(view.state) ? lift : wrapIn(nodes.blockquote!)), inQuote),
     menu, popover);
-  const paint = (): void => painters.forEach((p) => p(view.state));
+  const paint = (): void => {
+    const { doc } = view.state;
+    area.classList.toggle("jv-blank", doc.childCount === 1 && doc.firstChild!.type === nodes.paragraph && !doc.firstChild!.content.size);
+    painters.forEach((p) => p(view.state));
+  };
 
   const el = h("div", { class: "jv-rich" }, bar, area);
   // Esc closes the menu or the link popover first; only then does it reach the page.
@@ -223,6 +230,11 @@ export function createRichText(o: { markdown: string; onChange(): void }): RichT
   const editor: RichText = {
     el, view, paste,
     getMarkdown: () => toMarkdown(view.state.doc),
+    hasText: () => {
+      let found = false;
+      view.state.doc.descendants((n) => { found ||= n.isText ? !!n.text!.trim() : n.type === nodes.image || n.type === nodes.raw; return !found; });
+      return found;
+    },
     setMarkdown: (markdown) => { view.updateState(stateFor(markdown)); paint(); },
     focus: () => { view.dispatch(view.state.tr.setSelection(TextSelection.atEnd(view.state.doc))); view.focus(); },
     destroy: () => view.destroy(),
