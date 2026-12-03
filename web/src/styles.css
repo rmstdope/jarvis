@@ -313,3 +313,34 @@ html, body { height:100%; } #app { height:100%; }
 .jv-literal { margin:0; font:13px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace; padding:12px 14px; white-space:pre-wrap; overflow-wrap:anywhere; overflow-x:hidden; }
 .jv-lit .jv-copy { font:12px var(--sans); padding:2px 8px; }
 .jv-phone .jv-dhead:has(.jv-seg) .jv-dtitle { max-width:100%; flex:1 1 calc(100% - 90px); } /* the switch and Ask about this wrap together under the title */
+/* editing your own note (jv-4t4.1) */
+.jv-dhead [hidden], .jv-tbmenu[hidden], .jv-linkpop[hidden] { display:none; }
+.jv-edtitle { flex:1; min-width:0; font:700 20px var(--serif); border:0; border-bottom:2px solid var(--accent); background:transparent; color:var(--text); padding:2px 0; }
+.jv-edbar { display:flex; align-items:center; gap:8px; }
+.jv-phone .jv-edbar { flex-basis:100%; }
+.jv-edstatus { font:13px var(--sans); color:var(--muted); }
+.jv-edstatus.ok { color:var(--green); }
+.jv-edstatus.bad { color:var(--error); }
+.jv-tb { position:relative; display:flex; flex-wrap:wrap; align-items:center; gap:2px; padding:4px 6px; background:var(--side); border:1px solid var(--border); border-radius:8px 8px 0 0; font-family:var(--sans); }
+.jv-tb > button { border:0; background:transparent; min-width:30px; height:28px; padding:0 8px; font:13px var(--sans); }
+.jv-tb > button[aria-pressed=true] { background:var(--accent-soft); color:var(--accent); }
+.jv-tbsep { width:1px; height:18px; background:var(--border); margin:0 4px; }
+.jv-tbmenu, .jv-linkpop { position:absolute; top:100%; left:0; z-index:5; max-width:100%; background:var(--panel); border:1px solid var(--border); border-radius:8px; box-shadow:0 4px 14px rgba(0,0,0,.12); padding:6px; display:flex; gap:6px; flex-wrap:wrap; }
+.jv-tbmenu { flex-direction:column; }
+.jv-linkpop input { width:240px; max-width:100%; }
+.jv-edit { border:1px solid var(--border); border-top:0; border-radius:0 0 8px 8px; background:var(--panel); }
+.jv-edit .ProseMirror { min-height:160px; padding:10px 14px; outline:0; white-space:pre-wrap; overflow-wrap:anywhere; }
+.jv-edit .ProseMirror:focus-visible { outline:2px solid var(--accent-soft); }
+.jv-edit pre { white-space:pre-wrap; }
+.jv-edit li.jv-check { list-style:none; display:flex; gap:6px; align-items:baseline; margin-left:-22px; }
+.jv-edit li.jv-check > div { flex:1; min-width:0; }
+.jv-edit li.jv-check p { margin:0; }
+.jv-edit .jv-raw { border:1px dashed var(--border); border-radius:8px; padding:0 8px; }
+.jv-edit .ProseMirror-selectednode { outline:2px solid var(--accent); }
+.body-md li:has(> input[type=checkbox]) { list-style:none; margin-left:-20px; }
+.jv-edarea { width:100%; box-sizing:border-box; resize:vertical; font:13px/1.55 ui-monospace,SFMono-Regular,Menlo,monospace; background:var(--panel); color:var(--text); border:1px solid var(--border); border-radius:8px; padding:10px 12px; }
+.jv-ederror { background:var(--jv-tint-bad); color:var(--error); border:1px solid var(--border); border-radius:8px; padding:8px 12px; margin-top:10px; font:14px var(--sans); }
+.jv-edconfirm { display:flex; flex-wrap:wrap; gap:8px; align-items:center; background:var(--side); border:1px solid var(--border); border-radius:8px; padding:10px 12px; margin-top:10px; font:14px var(--sans); }
+.jv-edconfirm span { flex:1; min-width:200px; }
+.jv-edhint { text-align:right; font:12px var(--sans); color:var(--muted); margin-top:8px; }
+.jv-stale { display:block; margin-top:4px; font:12px var(--sans); color:var(--muted); }

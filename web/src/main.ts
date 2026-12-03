@@ -86,19 +86,26 @@ function ensureView(key: string): DocView {
   docHost.append(v.el);
   return v;
 }
+/** Forget a tab's page, letting it write what is still being edited. */
+function dropView(key: string): void {
+  const v = views.get(key);
+  v?.dispose();
+  v?.el.remove();
+  views.delete(key);
+}
 /** An open document got a new title elsewhere: its tab reads it now and its page is drawn afresh (jv-maq). */
 function retitleTab(ref: DocRef, title: string): void {
   const key = tabKey(ref);
   if (!tabs.has(key)) return;
   tabs.setTitle(key, title);
-  views.get(key)?.el.remove(); views.delete(key);
+  dropView(key);
   syncView();
 }
 /** Draw what the state says: the shown tab, else Chat, else the sidebar page already drawn. */
 function syncView(focusDoc = false): void {
   const key = tabs.shown();
   const r = parseRoute(location.hash);
-  for (const [k] of views) if (!tabs.has(k)) { views.get(k)!.el.remove(); views.delete(k); }
+  for (const [k] of views) if (!tabs.has(k)) dropView(k);
   docHost.hidden = !key;
   for (const [k, v] of views) v.el.hidden = k !== key;
   const onChat = r.name === "chat" || !r.name;
@@ -136,7 +143,7 @@ function showTab(key: string | null, focusDoc = true): void {
 }
 function closeTab(key: string): void {
   tabs.close(key);
-  views.get(key)?.el.remove(); views.delete(key);
+  dropView(key);
   syncView(true);
   if (tabs.shown() === null && parseRoute(location.hash).name === "chat") chat.focusInput();
 }
