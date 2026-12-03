@@ -29,8 +29,8 @@ export interface InitiativeSuggestion { id: string; title: string; source: strin
 export class ApiError extends Error {
   constructor(message: string, public status: number) { super(message); }
 }
-async function req<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const r = await fetch(path, { method, headers: body === undefined ? undefined : { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+async function req<T>(method: string, path: string, body?: unknown, keepalive?: boolean): Promise<T> {
+  const r = await fetch(path, { method, keepalive, headers: body === undefined ? undefined : { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
   const text = await r.text();
   let data: unknown = null;
   try { data = text ? JSON.parse(text) : null; } catch { data = { error: text }; }
@@ -47,7 +47,9 @@ export const api = {
   health: () => req<{ ok: boolean; docs: number }>("GET", "/api/health"),
   search: (q: string, mode: string, limit = 20, filter: { source?: string; author?: string; tag?: string; since?: string } = {}) => req<SearchHit[]>("GET", `/api/search${qs({ q, mode, limit, ...filter })}`),
   browse: (o: Record<string, string | number | undefined>) => req<BrowseResult>("GET", `/api/browse${qs(o)}`),
-  item: (id: string) => req<{ item: Item; edges: ItemEdge[]; initiative?: InitiativeRef & { done: number; total: number } }>("GET", `/api/item/${encodeURIComponent(id)}`),
+  item: (id: string) => req<{ item: Item; edges: ItemEdge[]; initiative?: InitiativeRef & { done: number; total: number }; editable?: boolean; summaryStale?: boolean }>("GET", `/api/item/${encodeURIComponent(id)}`),
+  /** `leaving` lets the request outlive the page (browsers allow that up to 64 KiB only). */
+  editItem: (id: string, edit: { title: string; body: string }, leaving = false) => req<{ id: string }>("POST", `/api/item/${encodeURIComponent(id)}/edit`, edit, leaving && new TextEncoder().encode(JSON.stringify(edit)).length < 60000),
   capture: (title: string, body: string) => req<{ id: string; status: string }>("POST", "/api/capture", { source: "paste", title, body }),
   me: () => req<{ name?: string }>("GET", "/api/me"),
   /** The entries of one folder for the chat box's @ completion ("" is the team content; rejects with 404 when it can't be opened). */

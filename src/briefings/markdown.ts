@@ -21,8 +21,9 @@ export function safeUrl(u: string): string {
 
 export function renderInline(s: string, o: MdOptions = {}): string {
   const codes: string[] = [];
-  let t = s.replace(/`([^`]+)`/g, (_, c) => {
-    codes.push(`<code>${escapeHtml(c)}</code>`);
+  // Code spans and backslash escapes are set aside first; neither is read as Markdown.
+  let t = s.replace(/\\([\\`*_{}\[\]()#+\-.!>~|<])|`([^`]+)`/g, (_, escaped, c) => {
+    codes.push(escaped === undefined ? `<code>${escapeHtml(c)}</code>` : escapeHtml(escaped));
     return `\u0000${codes.length - 1}\u0000`;
   });
   t = escapeHtml(t);
@@ -138,6 +139,13 @@ function parseBlocks(lines: string[]): Block[] {
   return blocks;
 }
 
+/** A list item's words; a leading `[ ]` or `[x]` shows as a box. */
+function renderItem(text: string, o: MdOptions): string {
+  const box = /^\[([ xX])\](?: +|$)/.exec(text);
+  if (!box) return renderInline(text, o);
+  return `<input type="checkbox" disabled${box[1] === " " ? "" : " checked"}> ${renderInline(text.slice(box[0].length), o)}`;
+}
+
 function renderBlocks(blocks: Block[], o: MdOptions): string {
   return blocks
     .map((b) => {
@@ -158,7 +166,7 @@ function renderBlocks(blocks: Block[], o: MdOptions): string {
         case "table":
           return `<table><thead><tr>${b.header.map((c) => `<th>${renderInline(c, o)}</th>`).join("")}</tr></thead><tbody>${b.rows.map((r) => `<tr>${r.map((c) => `<td>${renderInline(c, o)}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
         case "list":
-          return `<${b.ordered ? "ol" : "ul"}>${b.items.map((it) => `<li>${renderInline(it.text, o)}${it.children.length ? renderBlocks(it.children, o) : ""}</li>`).join("")}</${b.ordered ? "ol" : "ul"}>`;
+          return `<${b.ordered ? "ol" : "ul"}>${b.items.map((it) => `<li>${renderItem(it.text, o)}${it.children.length ? renderBlocks(it.children, o) : ""}</li>`).join("")}</${b.ordered ? "ol" : "ul"}>`;
       }
     })
     .join("\n");

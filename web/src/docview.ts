@@ -7,6 +7,7 @@ import type { Ctx } from "./pages/common.ts";
 import type { DocRef } from "./tabs.ts";
 import { kindLabel, speakerTurns } from "./transcript.ts";
 import { entryLine, fmtDate, h } from "./ui.ts";
+import { editNoteInPlace, type NoteEditor } from "./noteedit.ts";
 import { presentControl } from "./presentations.ts";
 import { looksLikeLog, setTextSidePref, textSidePref, type TextSide } from "./literal.ts";
 import { initiativeLabel, progress, tagPills } from "./pages/common.ts";
@@ -34,7 +35,7 @@ export interface DocCtx {
   copiedMs?: number;
 }
 /** A rendered tab body; `ready` settles when the document has loaded (or failed to). */
-export interface DocView { el: HTMLElement; ready: Promise<void>; }
+export interface DocView { el: HTMLElement; ready: Promise<void>; /** The tab is going away: write anything still being edited. */ dispose(): void; }
 
 const safeHref = (u: string): string => (/^https?:\/\//i.test(u) ? u : "#");
 
@@ -61,11 +62,16 @@ function header(kind: string, title: string, actions: (Node | null)[]): { el: HT
 /** Draw the document `ref` into a new element; opens with a placeholder and replaces it with the page or a state. */
 export function renderDoc(ref: DocRef, ctx: DocCtx): DocView {
   const el = h("div", { class: "jv-doc" });
-  const run = async () => {
-    el.replaceChildren(placeholder());
+  let dispose: (() => void) | undefined;
+  /** After an edit the page is drawn again in place, with focus back on Edit. */
+  const reload = (): void => void run(true);
+  const run = async (again = false) => {
+    if (!again) el.replaceChildren(placeholder());
     try {
-      const page = ref.type === "initiative" ? await initiativePage(ref.id, ctx) : ref.type === "briefing" ? await briefingPage(ref.id, ctx) : ref.type === "presentation" ? await presentationPage(ref.id, ctx) : await itemPage(ref.id, ctx);
+      const page = ref.type === "initiative" ? await initiativePage(ref.id, ctx) : ref.type === "briefing" ? await briefingPage(ref.id, ctx) : ref.type === "presentation" ? await presentationPage(ref.id, ctx) : await itemPage(ref.id, ctx, reload);
+      dispose = page.dispose;
       el.replaceChildren(page.el);
+      if (again) el.querySelector<HTMLElement>("[data-edit]")?.focus();
       ctx.loaded(page.title, page.kind);
     } catch (e) {
       el.replaceChildren(e instanceof ApiError && e.status === 404
@@ -73,10 +79,10 @@ export function renderDoc(ref: DocRef, ctx: DocCtx): DocView {
         : stateBox("Couldn't open this document.", "Something went wrong while loading it.", ctx, () => void run()));
     }
   };
-  return { el, ready: run() };
+  return { el, ready: run(), dispose: () => dispose?.() };
 }
 /** A drawn tab body with the title and kind badge the tab takes. */
-export interface DocPage { el: HTMLElement; title: string; kind: string; }
+export interface DocPage { el: HTMLElement; title: string; kind: string; dispose?(): void; }
 type Page = DocPage;
 
 /** Above a task's title: its initiative and how far that has got, kept current while the initiative's own tab is ticked. */
@@ -90,8 +96,15 @@ function initiativeLine(i: { id: string; title: string; done: number; total: num
   return line;
 }
 
-async function itemPage(id: string, ctx: DocCtx): Promise<Page> {
-  const { item, edges, initiative } = await api.item(id);
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+/** "3 Dec 2026", or nothing for a missing or unreadable date. */
+function editedDate(iso: unknown): string | null {
+  const d = new Date(typeof iso === "string" ? iso : "");
+  return Number.isNaN(d.getTime()) ? null : `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
+}
+
+async function itemPage(id: string, ctx: DocCtx, reload: () => void): Promise<Page> {
+  const { item, edges, initiative, editable, summaryStale } = await api.item(id);
   const kind = kindLabel(item.source);
   const meta = item.metadata ?? {};
   const askBtn = h("button", { onClick: () => ctx.askAbout({ type: "item", ids: [item.id] }, item.title) }, "Ask about this");
@@ -106,6 +119,7 @@ async function itemPage(id: string, ctx: DocCtx): Promise<Page> {
     : h("div", { class: "body-md jv-text", html: renderMarkdown(item.body, { breaks: !MACHINE_WRAPPED.has(item.source) }) });
   const text = h("div", {});
   let sw: HTMLElement | null = null;
+  let shownSide: TextSide = "formatted";
   if (!item.body.trim()) text.append(h("p", { class: "muted" }, "Nothing written here yet."));
   else if (item.source === "meeting") text.append(formatted());
   else {
@@ -122,22 +136,36 @@ async function itemPage(id: string, ctx: DocCtx): Promise<Page> {
     } }, "Copy");
     const draw = () => {
       btns.forEach((b, i) => b.setAttribute("aria-pressed", String(sides[i]![0] === side)));
+      shownSide = side;
       text.replaceChildren(side === "literal" ? h("div", { class: "jv-lit" }, h("div", { class: "jv-litbar" }, copy), h("pre", { class: "jv-literal" }, item.body)) : formatted());
     };
     draw();
     sw = h("span", { class: "jv-seg", role: "group", "aria-label": "Show text" }, ...btns);
   }
-  const head = header(kind, item.title, [sw, askBtn]);
+  let editor: NoteEditor | null = null;
+  const editBtn = editable ? h("button", { type: "button", "data-edit": "", onClick: () => startEdit() }, "Edit") : null;
+  const head = header(kind, item.title, [sw, editBtn, askBtn]);
+  const startEdit = (): void => {
+    editor = editNoteInPlace({ id: item.id, title: item.title, body: item.body, side: shownSide, onDone: reload, onSaved: (title) => ctx.loaded(title, kind) });
+    // The title, the switch and the buttons stay in the page, hidden, until it is drawn again.
+    for (const child of [...head.el.children].slice(1)) (child as HTMLElement).hidden = true;
+    head.heading.removeAttribute("data-doc-title");
+    head.el.classList.add("jv-editing");
+    head.el.append(...editor.header);
+    text.replaceWith(editor.body);
+    editor.focus();
+  };
+  const edited = editedDate(meta.edited_at);
   const el = h("div", {}, initiativeLine(initiative), head.el, h("div", { class: "jv-dbody" },
-    h("div", { class: "muted small jv-meta" }, entryLine(item.source, item.author, fmtDate(item.created_at))),
+    h("div", { class: "muted small jv-meta" }, entryLine(item.source, item.author, fmtDate(item.created_at), edited ? `edited ${edited}` : null)),
     item.source === "pdf" ? h("p", { class: "jv-pdfnote small" }, `Text taken from ${filename ?? item.title} — the original layout and images aren't kept.`, item.source_url && /^https?:\/\//i.test(item.source_url) ? [" ", h("a", { href: safeHref(item.source_url), target: "_blank", rel: "noopener" }, "Open the original ↗")] : null) : null,
     item.source !== "pdf" && item.source_url ? h("p", { class: "small" }, h("a", { href: safeHref(item.source_url), target: "_blank", rel: "noopener" }, item.source_url)) : null,
     tagPills(item.tags),
-    item.summary ? h("blockquote", { class: "jv-summary" }, item.summary) : null,
+    item.summary ? h("blockquote", { class: "jv-summary" }, item.summary, summaryStale ? h("span", { class: "jv-stale" }, "Written before your last edit — refreshed when J.A.R.V.I.S. next enriches.") : null) : null,
     summary, text,
     h("h3", {}, `Links (${edges.length})`),
     h("ul", { class: "edges" }, ...edges.map((e) => h("li", {}, h("span", { class: "jv-rel" }, e.relation), " ", e.direction === "out" ? "→" : "←", " ", h("a", { href: `#/item/${encodeURIComponent(e.otherId)}` }, e.otherTitle ?? e.otherId), h("span", { class: "muted small" }, ` (${e.createdBy}${e.weight != null ? `, ${e.weight.toFixed(2)}` : ""})`))))));
-  return { el, title: item.title, kind };
+  return { el, title: item.title, kind, dispose: () => editor?.dispose() };
 }
 
 async function briefingPage(id: string, ctx: DocCtx): Promise<Page> {

@@ -1,6 +1,7 @@
 import { loadConfig, resolveAuthor } from "./core/config.ts";
 import { existsSync, statSync } from "node:fs";
 import { join, normalize } from "node:path";
+import { canEditItem, editNote, EditError, isSummaryStale } from "./core/edit.ts";
 import { addFilter, readFilters } from "./core/filters.ts";
 import { browse, getItem, itemBySource, recent, setContext, setTags } from "./core/browse.ts";
 import { ingest, type CapturePayload } from "./core/ingest.ts";
@@ -94,7 +95,18 @@ route("GET", "/api/item/:id", (_r, _u, p, ctx) => {
   const r = getItem(ctx.dataDir, p.id);
   if (!r) return error("not found", 404);
   const initiative = r.item.source === "task" ? initiativeOfTask(ctx.dataDir, p.id) : undefined;
-  return json(initiative ? { ...r, initiative } : r);
+  const flags = { editable: canEditItem(r.item.source, r.item.author), summaryStale: isSummaryStale({ summary: r.item.summary ?? undefined, metadata: r.item.metadata ?? undefined }) };
+  return json({ ...r, ...flags, ...(initiative ? { initiative } : {}) });
+});
+route("POST", "/api/item/:id/edit", async (req, _u, p, ctx) => {
+  const b = await body<{ title?: unknown; body?: unknown }>(req);
+  if (typeof b.title !== "string" || typeof b.body !== "string") return error("title and body are required");
+  try {
+    return json(await editNote(ctx.dataDir, p.id, { title: b.title, body: b.body }));
+  } catch (e) {
+    if (e instanceof EditError) return error(e.message, e.status);
+    throw e;
+  }
 });
 route("POST", "/api/item/:id/tags", async (req, _u, p, ctx) => {
   const b = await body<{ tags?: string[]; author?: string }>(req);
