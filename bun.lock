@@ -6,6 +6,7 @@
       "name": "team-brain",
       "dependencies": {
         "@opendocsg/pdf2md": "0.3.2",
+        "markdown-it": "^15.0.3",
         "prosemirror-commands": "^1.7.2",
         "prosemirror-history": "^1.5.2",
         "prosemirror-keymap": "^1.2.3",

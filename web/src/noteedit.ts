@@ -1,5 +1,5 @@
 /** Edit mode on a note's page: a title field and an editor that save as you type (jv-4t4.1). */
-import { api } from "./api.ts";
+import { api, ApiError } from "./api.ts";
 import { createAutosave, type Autosave, type Draft, type SaveState } from "./editor/autosave.ts";
 import { createRichText } from "./editor/richtext.ts";
 import type { TextSide } from "./literal.ts";
@@ -91,7 +91,13 @@ export function editNoteInPlace(o: {
   save = createAutosave(start, {
     ...noteTiming,
     save: async (d) => {
-      await api.editItem(o.id, d);
+      try {
+        await api.editItem(o.id, d);
+      } catch (e) {
+        // Gone or no longer yours: with nobody looking there is no point asking again.
+        if (closed && e instanceof ApiError && (e.status === 403 || e.status === 404)) void save.stop();
+        throw e;
+      }
       o.onSaved(d.title.trim());
     },
     onState: (s) => { if (!closed) paint(s); }, // a saver outliving its page keeps writing, with nothing to draw

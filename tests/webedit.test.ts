@@ -10,13 +10,14 @@ noteTiming.retryMs = 40;
 // An editor left open still has a save due: let it run before the browser goes.
 afterEach(async () => { await env?.tick(60); env?.restore(); env = undefined; });
 
-interface Fake { item: Record<string, unknown>; editable: boolean; summaryStale: boolean; fail: boolean; saves: { title: string; body: string }[] }
+interface Fake { gone?: boolean; item: Record<string, unknown>; editable: boolean; summaryStale: boolean; fail: boolean; saves: { title: string; body: string }[] }
 async function open(over: Partial<Fake> & { body?: string; item?: Record<string, unknown> } = {}): Promise<Fake> {
   const f: Fake = { editable: true, summaryStale: false, fail: false, saves: [], ...over, item: { ...ITEM, body: over.body ?? "Body text\n", ...over.item } };
   env = await boot("#/item/I1", {
     setup: (e) => {
       e.routes.set("GET /api/item/I1", () => ({ json: { item: f.item, edges: [], editable: f.editable, summaryStale: f.summaryStale } }));
       e.routes.set("POST /api/item/I1/edit", (b) => {
+        if (f.gone) return { status: 404, json: { error: "not found" } };
         if (f.fail) return { status: 500, json: { error: "down" } };
         const d = b as { title: string; body: string };
         f.saves.push(d);
@@ -140,6 +141,37 @@ describe("editing your own note on its page (jv-4t4.1)", () => {
     (q(".jv-tabstrip [aria-label^=Close]") ?? q(".jv-tabx")).click();
     await env!.tick(40);
     expect(f.saves.at(-1)!.title).toBe("Saved on close");
+  });
+
+  test("a closed editor stops retrying a save that can never go through", async () => {
+    const f = await open({ gone: true });
+    await edit();
+    type(title(), "Nowhere to go");
+    (q(".jv-tabstrip [aria-label^=Close]") ?? q(".jv-tabx")).click();
+    await env!.tick(50);
+    const sent = () => env!.calls.filter((c) => c.path === "/api/item/I1/edit").length;
+    const before = sent();
+    await env!.tick(120);
+    expect(sent()).toBe(before);
+    expect(f.saves).toEqual([]);
+  });
+
+  test("leaving the page saves at once", async () => {
+    const f = await open();
+    await edit();
+    type(title(), "Leaving");
+    env!.win.dispatchEvent(new env!.win.Event("pagehide"));
+    await env!.tick(0);
+    expect(f.saves.map((s) => s.title)).toContain("Leaving");
+  });
+
+  test("a link typed as a bare host and port gets https", async () => {
+    await open({ body: "alpha\n" });
+    await edit();
+    q('.jv-tb > button[title="Link (⌘K)"]').click();
+    (q(".jv-linkpop input") as HTMLInputElement).value = "localhost:3000/a";
+    button("Apply")!.click();
+    expect(rich().getMarkdown()).toContain("](https://localhost:3000/a)");
   });
 
   test("a stale summary is marked", async () => {

@@ -168,7 +168,8 @@ export function createRichText(o: { markdown: string; onChange(): void }): RichT
   const apply = (): void => {
     let href = url.value.trim();
     if (!href) return closeLink();
-    if (!/^([a-z][a-z0-9+.-]*:|#|\/)/i.test(href)) href = `https://${href}`;
+    // `host:3000` is not a scheme: only `x://` and the addresses written without slashes are.
+    if (!/^([a-z][a-z0-9+.-]*:\/\/|(mailto|tel|jarvis|javascript|vbscript|data|file):|#|\/)/i.test(href)) href = `https://${href}`;
     if (/^(javascript|vbscript|data|file):/i.test(href)) return;
     const link = marks.link!.create({ href });
     const { from, to, empty } = view.state.selection;

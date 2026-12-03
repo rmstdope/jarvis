@@ -48,8 +48,8 @@ export const api = {
   search: (q: string, mode: string, limit = 20, filter: { source?: string; author?: string; tag?: string; since?: string } = {}) => req<SearchHit[]>("GET", `/api/search${qs({ q, mode, limit, ...filter })}`),
   browse: (o: Record<string, string | number | undefined>) => req<BrowseResult>("GET", `/api/browse${qs(o)}`),
   item: (id: string) => req<{ item: Item; edges: ItemEdge[]; initiative?: InitiativeRef & { done: number; total: number }; editable?: boolean; summaryStale?: boolean }>("GET", `/api/item/${encodeURIComponent(id)}`),
-  /** `leaving` lets the request outlive the page (browsers allow that for small bodies only). */
-  editItem: (id: string, edit: { title: string; body: string }, leaving = false) => req<{ id: string }>("POST", `/api/item/${encodeURIComponent(id)}/edit`, edit, leaving && edit.body.length < 20000),
+  /** `leaving` lets the request outlive the page (browsers allow that up to 64 KiB only). */
+  editItem: (id: string, edit: { title: string; body: string }, leaving = false) => req<{ id: string }>("POST", `/api/item/${encodeURIComponent(id)}/edit`, edit, leaving && new TextEncoder().encode(JSON.stringify(edit)).length < 60000),
   capture: (title: string, body: string) => req<{ id: string; status: string }>("POST", "/api/capture", { source: "paste", title, body }),
   me: () => req<{ name?: string }>("GET", "/api/me"),
   /** The entries of one folder for the chat box's @ completion ("" is the team content; rejects with 404 when it can't be opened). */
