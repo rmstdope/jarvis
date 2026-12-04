@@ -16,4 +16,4 @@ failing dumps the whole DOM.
 **Prevent by.** In a focus test, reproduce the drop explicitly (enable, `blur()`, disable) and
 assert `activeElement` is no longer the element before releasing the request; the jv-xdt tests in
 `tests/webpages.test.ts` show the form.
-**Seen before.** none found
+**Seen before.** `jv-oya.3` (another place happy-dom differs from a browser, there for `hashchange`).
