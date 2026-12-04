@@ -29,9 +29,12 @@ export interface InitiativeSuggestion { id: string; title: string; source: strin
 export class ApiError extends Error {
   constructor(message: string, public status: number) { super(message); }
 }
+/** No answer from the service: it isn't running, or the connection failed. The message is the browser's own. */
+export class UnreachableError extends Error {}
 async function req<T>(method: string, path: string, body?: unknown, keepalive?: boolean): Promise<T> {
-  const r = await fetch(path, { method, keepalive, headers: body === undefined ? undefined : { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
-  const text = await r.text();
+  const unreachable = (e: unknown): never => { throw new UnreachableError((e as Error).message); };
+  const r = await fetch(path, { method, keepalive, headers: body === undefined ? undefined : { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) }).catch(unreachable);
+  const text = await r.text().catch(unreachable);
   let data: unknown = null;
   try { data = text ? JSON.parse(text) : null; } catch { data = { error: text }; }
   if (!r.ok) throw new ApiError((data as { error?: string })?.error ?? `${r.status}`, r.status);
