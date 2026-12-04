@@ -1,0 +1,29 @@
+<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>jv-xdt — Capture says why it failed (agreed)</title><style>:root{--bg:#faf7f2;--panel:#fffdf9;--text:#2a2621;--muted:#857b6e;--border:#e6ddcf;--accent:#b4532a;--error:#c0392b}
+*{box-sizing:border-box}body{margin:0;font:15px/1.5 ui-sans-serif,system-ui,-apple-system,sans-serif;background:#d9d9d4;color:#222}
+.cap{max-width:900px;margin:22px auto 6px;padding:0 16px}.cap h1{font-size:17px;margin:0 0 4px}.cap p{margin:0;color:#555;font-size:14px}
+.frame{max-width:900px;margin:10px auto 26px;border-radius:12px;overflow:hidden;box-shadow:0 10px 40px rgba(0,0,0,.18);background:var(--bg);color:var(--text);border:1px solid #bbb;padding:26px 24px}
+.h{font:700 13px ui-sans-serif;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;max-width:760px;margin:0 auto 10px}
+.w{max-width:760px;margin:0 auto}.t{font:700 30px Charter,Georgia,serif}.w hr{border:0;border-top:1px solid var(--border);margin:12px 0}
+.ed{min-height:110px;font:16.5px/1.6 Charter,Georgia,serif}
+.err{border:1px solid color-mix(in srgb,var(--error) 40%,transparent);background:color-mix(in srgb,var(--error) 8%,transparent);border-radius:12px;padding:12px 14px;font-size:14px;margin-bottom:12px}
+.err b{color:var(--error);display:block}.why{color:var(--muted);margin:2px 0 8px}.why code{font-size:13px;background:color-mix(in srgb,var(--muted) 15%,transparent);padding:1px 5px;border-radius:5px;color:var(--text)}
+.rb{margin-top:8px;padding:4px 12px;border:1px solid var(--border);border-radius:8px;background:var(--panel);color:var(--text);font-size:13px}
+.foot{display:flex;align-items:center;margin-top:14px}.hint{flex:1;font-size:12.5px;color:var(--muted)}
+.btn{background:var(--accent);color:#fff;border:0;border-radius:10px;padding:8px 18px;font-weight:600}
+.dark{--bg:#0a1220;--panel:#0f1a2c;--text:#d6e6f5;--muted:#6f8aa6;--border:#1b2c45;--accent:#22d3ee;--error:#f87171}.dark .btn{color:#04121c}
+.phone{max-width:390px}.phone .t{font-size:24px}
+.old{opacity:.55}</style></head><body>
+<div class=cap><h1 style='font-size:21px'>jv-xdt — Capture says why it failed (agreed)</h1><p>One plain sentence replaces the browser text. No extra button: pressing Capture again is the retry.</p></div>
+<div class=cap><h1>0 · Today, for comparison</h1><p>The browser's own words leak through.</p></div>
+<div class="frame old"><div class=h>Capture</div><div class=w><div class=t>Firmware sync notes</div><hr><div class=ed>Talked to the board team: the sync job retries three times, then gives up silently. We should log the last error.</div><div class=err><b>Couldn't capture this.</b><div class=why>Failed to fetch</div><div>Your text is still here.</div></div><div class=foot><span class=hint>⌘/Ctrl+Enter to capture</span><button class=btn>Capture</button></div></div></div>
+<div class=cap><h1>1 · J.A.R.V.I.S. can't be reached — light</h1><p>The title and text stay exactly as typed. Focus stays where it was.</p></div>
+<div class="frame "><div class=h>Capture</div><div class=w><div class=t>Firmware sync notes</div><hr><div class=ed>Talked to the board team: the sync job retries three times, then gives up silently. We should log the last error.</div><div class=err><b>Couldn't capture this.</b><div class=why>J.A.R.V.I.S. isn't running, or this page can't reach it.</div><div>Your text is still here.</div></div><div class=foot><span class=hint>⌘/Ctrl+Enter to capture</span><button class=btn>Capture</button></div></div></div>
+<div class=cap><h1>2 · Dark</h1></div>
+<div class="frame dark"><div class=h>Capture</div><div class=w><div class=t>Firmware sync notes</div><hr><div class=ed>Talked to the board team: the sync job retries three times, then gives up silently. We should log the last error.</div><div class=err><b>Couldn't capture this.</b><div class=why>J.A.R.V.I.S. isn't running, or this page can't reach it.</div><div>Your text is still here.</div></div><div class=foot><span class=hint>⌘/Ctrl+Enter to capture</span><button class=btn>Capture</button></div></div></div>
+<div class=cap><h1>3 · Narrow window</h1><p>The sentences wrap; nothing is cut.</p></div>
+<div class="frame phone"><div class=h>Capture</div><div class=w><div class=t>Firmware sync notes</div><hr><div class=ed>Talked to the board team: the sync job retries three times, then gives up silently. We should log the last error.</div><div class=err><b>Couldn't capture this.</b><div class=why>J.A.R.V.I.S. isn't running, or this page can't reach it.</div><div>Your text is still here.</div></div><div class=foot><span class=hint>⌘/Ctrl+Enter to capture</span><button class=btn>Capture</button></div></div></div>
+<div class=cap><h1>4 · J.A.R.V.I.S. answered but refused (unchanged)</h1><p>When J.A.R.V.I.S. itself says why, its own sentence stays as the reason — only the can't-reach case changes.</p></div>
+<div class="frame "><div class=h>Capture</div><div class=w><div class=t>Firmware sync notes</div><hr><div class=ed>Talked to the board team: the sync job retries three times, then gives up silently. We should log the last error.</div><div class=err><b>Couldn't capture this.</b><div class=why>The content folder isn't writable.</div><div>Your text is still here.</div></div><div class=foot><span class=hint>⌘/Ctrl+Enter to capture</span><button class=btn>Capture</button></div></div></div>
+<div class=cap><h1>5 · Pressing Capture again</h1><p>The message clears while it tries; success goes to the new note as today, another failure shows the message again.</p></div>
+<div class="frame "><div class=h>Capture</div><div class=w><div class=t>Firmware sync notes</div><hr><div class=ed>Talked to the board team: the sync job retries three times, then gives up silently. We should log the last error.</div><div class=foot><span class=hint>⌘/Ctrl+Enter to capture</span><button class=btn>Capture</button></div></div></div>
+</body></html>
