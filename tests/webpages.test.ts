@@ -411,6 +411,24 @@ describe("Capture", () => {
     await env.tick(60);
     expect(document.activeElement).toBe(btn);
   });
+  test("a failed capture does not pull focus to the button from where the user is (jv-xdt)", async () => {
+    let release = (): void => {};
+    env = await boot("#/capture", { setup: (e) => e.routes.set("POST /api/capture", async () => { await new Promise<void>((r) => { release = r; }); return { status: 500, json: { error: "repo locked" } }; }) });
+    type(titleField(), "T"); write("B");
+    const btn = button("Capture") as HTMLButtonElement;
+    const fail = async (): Promise<void> => { await env.tick(20); release(); await env.tick(60); };
+    // Sent while nothing had focus: nothing gets it.
+    (document.activeElement as HTMLElement | null)?.blur();
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true }));
+    await fail();
+    expect(document.activeElement).toBe(document.body);
+    // Sent from the button, then the user moved to the title while it was sending.
+    btn.focus();
+    btn.click();
+    titleField().focus();
+    await fail();
+    expect(document.activeElement).toBe(titleField());
+  });
   test("the editor fills the window's height and scrolls inside itself, not the page (jv-hzh)", async () => {
     env = await boot("#/capture");
     const st = document.createElement("style");
