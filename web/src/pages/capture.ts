@@ -1,5 +1,5 @@
 /** Capture: a blank page to write on. The draft is kept until it is captured. */
-import { api } from "../api.ts";
+import { api, UnreachableError } from "../api.ts";
 import { createRichText } from "../editor/richtext.ts";
 import { looksLikeLog } from "../literal.ts";
 import { h, toast } from "../ui.ts";
@@ -29,6 +29,7 @@ export async function viewCapture(ctx: Ctx): Page {
   async function submit(): Promise<void> {
     if (btn.disabled) return;
     const t = title.value.trim();
+    const held = document.activeElement === btn;
     sending = true; paint(); btn.textContent = "Capturing…"; problem.replaceChildren();
     try {
       const r = await api.capture(t, body.getMarkdown());
@@ -36,8 +37,10 @@ export async function viewCapture(ctx: Ctx): Page {
       toast(`Captured: ${t}`);
       location.hash = `#/item/${r.id}`;
     } catch (e) {
-      problem.replaceChildren(errorBox("Couldn't capture this.", (e as Error).message, undefined, "Your text is still here."));
+      problem.replaceChildren(errorBox("Couldn't capture this.", e instanceof UnreachableError ? "J.A.R.V.I.S. isn't running, or this page can't reach it." : (e as Error).message, undefined, "Your text is still here."));
       sending = false; btn.textContent = "Capture"; paint();
+      // Disabling the button dropped its focus; give it back unless the user has moved on.
+      if (held && document.activeElement === document.body) btn.focus();
     }
   }
   const form = h("form", { class: "jv-write", onSubmit: (e: Event) => { e.preventDefault(); void submit(); }, onKeydown: (e: KeyboardEvent) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void submit(); } } },

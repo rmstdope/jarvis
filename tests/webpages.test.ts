@@ -362,6 +362,55 @@ describe("Capture", () => {
     await go(env, "#/capture");
     expect(rich().getMarkdown()).toBe("B");
   });
+  test("can't reach J.A.R.V.I.S.: a plain sentence, no browser text, and Capture retries (jv-xdt)", async () => {
+    let attempt = 0;
+    env = await boot("#/capture", { setup: (e) => {
+      e.routes.set("POST /api/capture", () => {
+        attempt++;
+        if (attempt === 1) throw new TypeError("Failed to fetch");
+        return { json: { id: "I1", status: "created" } };
+      });
+      e.routes.set("GET /api/item/I1", () => ({ json: { item: ITEM, edges: [] } }));
+    } });
+    type(titleField(), "T"); write("B");
+    button("Capture")!.click();
+    await env.tick(60);
+    expect(text(".jv-errbox")).toContain("Couldn't capture this.");
+    expect(text(".jv-errbox")).toContain("J.A.R.V.I.S. isn't running, or this page can't reach it.");
+    expect(text(".jv-errbox")).toContain("Your text is still here.");
+    expect(text(".jv-errbox")).not.toContain("Failed to fetch");
+    expect(titleField().value).toBe("T");
+    expect(rich().getMarkdown()).toBe("B");
+    button("Capture")!.click();
+    await env.tick(80);
+    expect(text(".toast")).toBe("Captured: T");
+  });
+  test("a connection that drops while the answer is read is can't-reach too (jv-xdt)", async () => {
+    env = await boot("#/capture");
+    const real = globalThis.fetch;
+    globalThis.fetch = (async () => ({ ok: true, status: 200, text: async () => { throw new TypeError("network error"); } })) as unknown as typeof fetch;
+    try {
+      type(titleField(), "T"); write("B");
+      button("Capture")!.click();
+      await env.tick(60);
+    } finally { globalThis.fetch = real; }
+    expect(text(".jv-errbox")).toContain("J.A.R.V.I.S. isn't running, or this page can't reach it.");
+    expect(text(".jv-errbox")).not.toContain("network error");
+  });
+  test("a failed capture gives focus back to the Capture button that had it (jv-xdt)", async () => {
+    let release = (): void => {};
+    env = await boot("#/capture", { setup: (e) => e.routes.set("POST /api/capture", async () => { await new Promise<void>((r) => { release = r; }); return { status: 500, json: { error: "repo locked" } }; }) });
+    type(titleField(), "T"); write("B");
+    const btn = button("Capture") as HTMLButtonElement;
+    btn.focus();
+    btn.click();
+    btn.disabled = false; btn.blur(); btn.disabled = true; // what browsers do to a focused button that gets disabled; happy-dom does not
+    expect(document.activeElement).not.toBe(btn);
+    await env.tick(20);
+    release();
+    await env.tick(60);
+    expect(document.activeElement).toBe(btn);
+  });
   test("the editor fills the window's height and scrolls inside itself, not the page (jv-hzh)", async () => {
     env = await boot("#/capture");
     const st = document.createElement("style");
