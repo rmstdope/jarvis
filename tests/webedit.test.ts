@@ -2,7 +2,8 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { boot, button, go, ITEM, q, qa, text, type } from "./webBoot.ts";
 import type { WebEnv } from "./webEnv.ts";
 import { noteTiming } from "../web/src/noteedit.ts";
-import { editorOf } from "../web/src/editor/richtext.ts";
+import { editorOf, linkRoom } from "../web/src/editor/richtext.ts";
+import { NodeSelection, TextSelection } from "prosemirror-state";
 
 let env: WebEnv | undefined;
 noteTiming.delayMs = 10;
@@ -215,5 +216,171 @@ describe("editing your own note on its page (jv-4t4.1)", () => {
     expect(rich().paste("Exception\n    at a.B(B.java:1)\n    at a.C(C.java:2)")).toBe(true);
     expect(v.state.doc.firstChild!.type.name).toBe("code_block");
     expect(rich().paste("just words")).toBe(false);
+  });
+});
+
+describe("the words a link will go on stay highlighted (jv-72q)", () => {
+  const BODY = "alpha beta [the guide](https://x.test/g) omega\n";
+  const select = (from: number, to = from) => { const v = rich().view; v.dispatch(v.state.tr.setSelection(TextSelection.create(v.state.doc, from, to))); };
+  /** Document position where `word` starts. */
+  const at = (word: string) => rich().view.state.doc.textContent.indexOf(word) + 1;
+  const sel = () => { const { from, to } = rich().view.state.selection; return [from, to]; };
+  const lit = () => qa(".jv-edit .jv-linkhl").map((e) => e.textContent).join("");
+  const link = () => q('.jv-tb > button[title="Link (⌘K)"]').click();
+  const url = () => q(".jv-linkpop input") as HTMLInputElement;
+  const closed = () => (q(".jv-linkpop") as HTMLElement).hidden;
+  const start = async () => { await open({ body: BODY }); await edit(); };
+
+  test("selected words are marked while the field is open, and only then", async () => {
+    await start();
+    select(at("beta"), at("beta") + 4);
+    expect(lit()).toBe("");
+    link();
+    expect(lit()).toBe("beta");
+    key(url(), "Escape");
+    expect(lit()).toBe("");
+    expect(closed()).toBe(true);
+    expect(sel()).toEqual([at("beta"), at("beta") + 4]);
+    expect(document.activeElement).toBe(rich().view.dom);
+  });
+
+  test("a cursor in a link marks the whole link; elsewhere a steady cursor stands in", async () => {
+    await start();
+    select(at("guide"));
+    link();
+    expect(lit()).toBe("the guide");
+    expect(q(".jv-edit .jv-caret")).toBeNull();
+    key(url(), "Escape");
+    select(at("omega"));
+    link();
+    expect(lit()).toBe("");
+    expect(qa(".jv-edit .jv-caret").length).toBe(1);
+    button("Apply")!.click(); // empty field: as Esc
+    expect(q(".jv-edit .jv-caret")).toBeNull();
+    expect(sel()).toEqual([at("omega"), at("omega")]);
+  });
+
+  test("a refused address keeps the field and the highlight", async () => {
+    await start();
+    select(at("beta"), at("beta") + 4);
+    link();
+    url().value = "javascript:alert(1)";
+    button("Apply")!.click();
+    expect(closed()).toBe(false);
+    expect(lit()).toBe("beta");
+  });
+
+  test("clicking in the text closes the field and links nothing", async () => {
+    await start();
+    select(at("beta"), at("beta") + 4);
+    link();
+    url().value = "x.test/a";
+    q(".jv-edit .ProseMirror p").dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    expect(closed()).toBe(true);
+    expect(lit()).toBe("");
+    expect(rich().getMarkdown()).toBe(BODY.trim());
+  });
+
+  test("another toolbar button closes the field and its highlight", async () => {
+    await start();
+    select(at("beta"), at("beta") + 4);
+    link();
+    q('.jv-tb > button[title="Bold (⌘B)"]').click();
+    expect(closed()).toBe(true);
+    expect(lit()).toBe("");
+  });
+
+  test("Apply and Remove link leave the cursor just after the words", async () => {
+    await start();
+    const end = at("beta") + 4;
+    select(at("beta"), end);
+    link();
+    url().value = "x.test/a";
+    button("Apply")!.click();
+    expect(sel()).toEqual([end, end]);
+    expect(lit()).toBe("");
+    rich().view.dispatch(rich().view.state.tr.insertText("!"));
+    expect(rich().getMarkdown()).toContain("[beta](https://x.test/a)!");
+    const after = at("the guide") + "the guide".length;
+    select(at("guide"));
+    link();
+    url().value = "x.test/new";
+    button("Apply")!.click();
+    expect(sel()).toEqual([after, after]);
+    select(at("guide"));
+    link();
+    button("Remove link")!.click();
+    expect(sel()).toEqual([after, after]);
+    select(at("beta"), end);
+    link();
+    button("Remove link")!.click();
+    expect(sel()).toEqual([end, end]);
+    expect(rich().getMarkdown()).not.toContain("](");
+  });
+
+  test("room is made only for words the field covers, scrolling what can be scrolled first", () => {
+    const base = { top: 200, bottom: 220, limit: 100, viewBottom: 600, scrollable: 500 };
+    expect(linkRoom(base)).toEqual({ scroll: 0, pad: 0 });
+    expect(linkRoom({ ...base, top: 70, bottom: 90 })).toEqual({ scroll: 30, pad: 0 });
+    expect(linkRoom({ ...base, top: 70, bottom: 90, scrollable: 0 })).toEqual({ scroll: 0, pad: 30 });
+    expect(linkRoom({ ...base, top: 70, bottom: 90, scrollable: 10 })).toEqual({ scroll: 10, pad: 20 });
+    expect(linkRoom({ ...base, top: -900, bottom: 400 })).toEqual({ scroll: 0, pad: 0 }); // too tall: stay put
+  });
+
+  test("covered words move below the field while it is open", async () => {
+    await start();
+    const v = rich().view;
+    select(at("beta"), at("beta") + 4);
+    v.coordsAtPos = () => ({ top: 70, bottom: 90, left: 0, right: 0 });
+    (q(".jv-linkpop") as HTMLElement).getBoundingClientRect = () => ({ top: 50, bottom: 96, height: 46 }) as DOMRect;
+    link();
+    expect((q(".jv-edit") as HTMLElement).style.paddingTop).toBe("30px");
+    key(url(), "Escape");
+    expect((q(".jv-edit") as HTMLElement).style.paddingTop).toBe("");
+    link();
+    q(".jv-edit .ProseMirror p").dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    expect((q(".jv-edit") as HTMLElement).style.paddingTop).toBe("30px"); // stays under the pointer
+    document.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    expect((q(".jv-edit") as HTMLElement).style.paddingTop).toBe("");
+  });
+
+  test("focus coming back to the text by keyboard closes the field too", async () => {
+    await start();
+    select(at("beta"), at("beta") + 4);
+    link();
+    rich().view.dom.dispatchEvent(new Event("focus"));
+    expect(closed()).toBe(true);
+    expect(lit()).toBe("");
+    expect(sel()).toEqual([at("beta"), at("beta") + 4]);
+  });
+
+  test("room made for a click that turns into a drag goes when the drag ends", async () => {
+    await start();
+    select(at("beta"), at("beta") + 4);
+    rich().view.coordsAtPos = () => ({ top: 70, bottom: 90, left: 0, right: 0 });
+    (q(".jv-linkpop") as HTMLElement).getBoundingClientRect = () => ({ top: 50, bottom: 96, height: 46 }) as DOMRect;
+    link();
+    q(".jv-edit .ProseMirror p").dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    document.dispatchEvent(new Event("dragend"));
+    expect((q(".jv-edit") as HTMLElement).style.paddingTop).toBe("");
+  });
+
+  test("a selected image is outlined", async () => {
+    await open({ body: "see ![plan](/p.png) here\n" });
+    await edit();
+    const v = rich().view;
+    v.dispatch(v.state.tr.setSelection(NodeSelection.create(v.state.doc, 5)));
+    link();
+    expect(q(".jv-edit img:not(.ProseMirror-separator)").closest(".jv-linkhl")).not.toBeNull();
+  });
+
+  test("an address inserted at the cursor is followed by plain text", async () => {
+    await start();
+    select(at("omega"));
+    link();
+    url().value = "x.test/z";
+    button("Apply")!.click();
+    rich().view.dispatch(rich().view.state.tr.insertText("!"));
+    expect(rich().getMarkdown()).toContain("](https://x.test/z)!omega");
   });
 });
