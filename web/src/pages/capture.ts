@@ -33,6 +33,9 @@ export async function viewCapture(ctx: Ctx): Page {
     sending = true; paint(); btn.textContent = "Capturing…"; problem.replaceChildren();
     try {
       const r = await api.capture(t, body.getMarkdown());
+      // The page stays drawn behind the item's tab, and the sidebar shows it again as it is: blank it for the next note (jv-ggu).
+      title.value = ""; body.setMarkdown("");
+      sending = false; btn.textContent = "Capture"; paint();
       delPref(KEY_CAPTURE);
       toast(`Captured: ${t}`);
       location.hash = `#/item/${r.id}`;
