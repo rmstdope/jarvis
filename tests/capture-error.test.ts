@@ -1,8 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import "./helpers.ts";
+import { tmpDataDir } from "./helpers.ts";
 import { captureFailureReason } from "../src/core/captureError.ts";
 
 const readOnly = (name: string): string => `J.A.R.V.I.S. can't save to the content repo “${name}”: it's read-only.`;
@@ -11,16 +10,18 @@ const failure = (code: string, path?: string): Error => Object.assign(new Error(
 // Windows ignores these mode bits, and root writes through them.
 const canLock = process.platform !== "win32" && process.getuid?.() !== 0;
 
+let tmp: ReturnType<typeof tmpDataDir>;
 let root: string;
 let repo: string;
 beforeEach(() => {
-  root = mkdtempSync(join(tmpdir(), "jarvis-test-"));
+  tmp = tmpDataDir();
+  root = tmp.dir;
   repo = join(root, "acme-kb");
   mkdirSync(join(repo, ".index"), { recursive: true });
 });
 afterEach(() => {
   Bun.spawnSync(["chmod", "-R", "u+w", root]);
-  rmSync(root, { recursive: true, force: true });
+  tmp.cleanup();
 });
 
 describe("why a capture could not be saved (jv-9eq)", () => {
