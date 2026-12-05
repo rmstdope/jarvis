@@ -1140,6 +1140,12 @@ describe("same-titled items: the question with buttons (jv-bt4)", () => {
 });
 
 describe("code blocks in answers (jv-rtp)", () => {
+  test("the same words before and after a change card are both kept", async () => {
+    const change = { id: "c1", ok: true, kind: "task", verb: "Created task", items: [], summary: "t" };
+    await setup({ answer: () => ({ stream: async (push) => { push({ type: "message", text: "Done." }); push({ type: "change", change }); push({ type: "message", text: "Done." }); push({ type: "done" }); } }) });
+    await ask("do it");
+    expect(qa(".jv-answer").map((e) => e.textContent)).toEqual(["Done.", "Done."]);
+  });
   test("no strip while streaming; one after, whose state and focus survive a redraw", async () => {
     let finish!: () => void;
     const held = new Promise<void>((r) => { finish = r; });

@@ -53,6 +53,8 @@ type Block =
 
 /** A line that opens or closes a fenced code block: three or more ``` or ~~~, then the language. */
 const FENCE = /^\s*(`{3,}|~{3,})(\S*)/;
+/** A fence that is the first thing in a list item. */
+const ITEM_FENCE = /^\s*(?:[-*+]|\d+[.)])\s+(`{3,}|~{3,})/;
 /** The index of the line that closes the fence opened by `mark` at `from - 1`, or `lines.length` when none does. */
 function fenceEnd(lines: string[], from: number, mark: string): number {
   let i = from;
@@ -65,7 +67,7 @@ export function outsideFences(src: string): string {
   const lines = src.split(/\r?\n/);
   const out: string[] = [];
   for (let i = 0; i < lines.length; i++) {
-    const mark = lines[i].match(FENCE)?.[1];
+    const mark = (lines[i].match(FENCE) ?? lines[i].match(ITEM_FENCE))?.[1];
     if (mark) i = fenceEnd(lines, i + 1, mark);
     out.push(mark ? "" : lines[i]);
   }
@@ -123,9 +125,20 @@ function parseBlocks(lines: string[]): Block[] {
       while (i < lines.length) {
         const m = lines[i].match(/^(\s*)([-*+]|\d+[.)])\s+(.*)$/);
         if (m && m[1].length === indent) {
-          const text = [m[3]];
-          i++;
+          const text: string[] = [];
           const sub: string[] = [];
+          // A fenced block belongs to the item up to its closing line, however its lines are indented.
+          const takeFence = (first: string, mark: string): void => {
+            const end = fenceEnd(lines, i + 1, mark);
+            sub.push(first, ...lines.slice(i + 1, end + 1));
+            i = end + 1;
+          };
+          const own = m[3].match(FENCE);
+          if (own) takeFence(m[3], own[1]);
+          else {
+            text.push(m[3]);
+            i++;
+          }
           while (i < lines.length) {
             const l = lines[i];
             const mm = l.match(/^(\s*)([-*+]|\d+[.)])\s+/);
@@ -138,14 +151,19 @@ function parseBlocks(lines: string[]): Block[] {
               }
               break;
             }
+            const fenced = /^\s/.test(l) ? l.match(FENCE) : null;
+            if (fenced) {
+              takeFence(l, fenced[1]);
+              continue;
+            }
             if (mm && mm[1].length > indent) sub.push(l);
-            else if (/^\s+/.test(l) && (sub.length || FENCE.test(l))) sub.push(l); // a fence under the item's words is its own block
+            else if (/^\s+/.test(l) && sub.length) sub.push(l);
             else if (/^\s+/.test(l) || (!mm && sub.length === 0)) text.push(l.trim()); // lazy continuation
             else break;
             i++;
           }
-          const minIndent = Math.min(...sub.filter((s) => s.trim()).map((s) => s.match(/^\s*/)![0].length), 99);
-          items.push({ text: text.join(" "), children: sub.length ? parseBlocks(sub.map((s) => s.slice(Math.min(minIndent, s.length)))) : [] });
+          const minIndent = Math.min(...(own ? sub.slice(1) : sub).filter((s) => s.trim()).map((s) => s.match(/^\s*/)![0].length), 99);
+          items.push({ text: text.join(" "), children: sub.length ? parseBlocks(sub.map((s) => s.slice(Math.min(minIndent, s.match(/^\s*/)![0].length)))) : [] });
         } else break;
       }
       blocks.push({ t: "list", ordered, items });

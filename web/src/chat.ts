@@ -294,15 +294,16 @@ export function createChat(opts: { navigate: (hash: string) => void; onChange?: 
   }
   /** The finished answers' elements: redraws reuse them, so a code block's Copy keeps what it reads. */
   const answers = new WeakMap<Msg, Map<string, HTMLElement>>();
-  function answerEl(m: Msg, html: string): HTMLElement {
+  function answerEl(m: Msg, at: "before" | "after", html: string): HTMLElement {
     if (m.status === "streaming") return h("div", { class: "jv-answer", html });
     const made = answers.get(m) ?? new Map<string, HTMLElement>();
     answers.set(m, made);
-    let el = made.get(html);
+    const key = `${at}:${html}`;
+    let el = made.get(key);
     if (!el) {
       el = h("div", { class: "jv-answer", html });
       addCopyStrips(el, opts.copiedMs);
-      made.set(html, el);
+      made.set(key, el);
     }
     return el;
   }
@@ -320,12 +321,12 @@ export function createChat(opts: { navigate: (hash: string) => void; onChange?: 
     }
     const at = m.changes?.length ? Math.min(m.changesAt ?? 0, m.text.length) : 0;
     const before = m.text.slice(0, at), after = m.text.slice(at);
-    const say = (t: string) => (t.trim() ? answerEl(m, renderMarkdown(shapeMentions(t, knownInitiatives, m.status === "streaming"))) : null);
-    if (m.status !== "failed") parts.push(say(before));
+    const say = (at: "before" | "after", t: string) => (t.trim() ? answerEl(m, at, renderMarkdown(shapeMentions(t, knownInitiatives, m.status === "streaming"))) : null);
+    if (m.status !== "failed") parts.push(say("before", before));
     parts.push(drawCard(m.changes ?? [], String(conv.messages.indexOf(m)), { onUndo: (c) => void undoOne(m, c), onUndoAll: () => void undoEverything(m) }, { me: name, now: now(), chosen: (c) => chosenOption(m, c) }));
     if (m.status === "failed") parts.push(h("div", { class: "jv-failed" }, "Something went wrong and I couldn't answer.", h("button", { class: "jv-retry", onClick: () => retry(m) }, "Try again")));
     else {
-      if (m.text) parts.push(say(after));
+      if (m.text) parts.push(say("after", after));
       else if (m.status === "streaming" && !steps.length) parts.push(h("div", { class: "jv-answer muted" }, "…"));
       if (empty) parts.push(h("div", { class: "jv-noanswer" }, "I finished without writing an answer.", h("button", { class: "jv-retry", onClick: () => retry(m) }, "Try again")));
       if (m.status === "stopped") parts.push(h("div", { class: "jv-stopped muted small" }, "Stopped."));

@@ -61,6 +61,19 @@ describe("note-like tabs", () => {
     expect(el.querySelector("pre.jv-literal")).toBeNull();
     expect(el.querySelector(".jv-text h2")).not.toBeNull();
   });
+  test("Edit on a fenced-trace note opens the formatted editor (jv-rtp)", async () => {
+    env.routes.set("GET /api/item/n1", () => ({ json: { item: item({ body: fencedNote }), edges: [], editable: true } }));
+    const el = await open({ type: "item", id: "n1" });
+    (el.querySelector("[data-edit]") as HTMLElement).click();
+    expect(el.querySelector(".ProseMirror")).not.toBeNull();
+    expect(el.querySelector("textarea.jv-edarea")).toBeNull();
+    expect(el.querySelector(".jv-edit .jv-copy")).toBeNull();
+  });
+  test("a meeting transcript gets no strip, even with a fence in it (jv-rtp)", async () => {
+    serve(item({ source: "meeting", body: "Ann: run\n```\nls\n```" }));
+    const el = await open({ type: "item", id: "n1" });
+    expect(el.querySelector(".jv-copy")).toBeNull();
+  });
   test("each code block has its own Copy strip before it, copying exactly its text (jv-rtp)", async () => {
     serve(item({ body: fencedNote }));
     const copied: string[] = [];

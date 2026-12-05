@@ -307,6 +307,11 @@ describe("fences (jv-rtp)", () => {
   test("a fence directly under a list item's words is its code block", () => {
     expect(renderMarkdown("- run\n  ```\n  ls\n  ```")).toBe("<ul><li>run<pre><code>ls</code></pre></li></ul>");
   });
+  test("a list item's fence runs to its closing line, whatever the lines' indent, as outsideFences reads it", () => {
+    expect(renderMarkdown("- step\n  ```\nERROR a\n\nERROR b\n  ```\nafter")).toBe("<ul><li>step<pre><code>ERROR a\n\nERROR b</code></pre></li></ul>\n<p>after</p>");
+    expect(renderMarkdown("- ```\n  ls\n  ```\nafter")).toBe("<ul><li><pre><code>ls</code></pre></li></ul>\n<p>after</p>");
+    expect(outsideFences("- ```\n  ls\n  ```\nafter")).toBe("\nafter");
+  });
   test("outsideFences keeps only what is not in a fenced block", () => {
     expect(outsideFences("a\n```\nERROR\n```\nb\n~~~\nWARN\n~~~")).toBe("a\n\nb\n");
     expect(outsideFences("a\n````\n```\nERROR")).toBe("a\n");
