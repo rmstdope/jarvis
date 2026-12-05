@@ -51,6 +51,27 @@ type Block =
   | { t: "table"; header: string[]; rows: string[][] }
   | { t: "list"; ordered: boolean; items: { text: string; children: Block[] }[] };
 
+/** A line that opens or closes a fenced code block: three or more ``` or ~~~, then the language. */
+const FENCE = /^\s*(`{3,}|~{3,})(\S*)/;
+/** The index of the line that closes the fence opened by `mark` at `from - 1`, or `lines.length` when none does. */
+function fenceEnd(lines: string[], from: number, mark: string): number {
+  let i = from;
+  while (i < lines.length && !lines[i].match(FENCE)?.[1].startsWith(mark)) i++;
+  return i;
+}
+
+/** `src` without its fenced code blocks: each one, fences included, becomes one empty line. */
+export function outsideFences(src: string): string {
+  const lines = src.split(/\r?\n/);
+  const out: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const mark = lines[i].match(FENCE)?.[1];
+    if (mark) i = fenceEnd(lines, i + 1, mark);
+    out.push(mark ? "" : lines[i]);
+  }
+  return out.join("\n");
+}
+
 function parseBlocks(lines: string[]): Block[] {
   const blocks: Block[] = [];
   let i = 0;
@@ -60,13 +81,12 @@ function parseBlocks(lines: string[]): Block[] {
       i++;
       continue;
     }
-    const fence = line.match(/^\s*```(\S*)/);
+    const fence = line.match(FENCE);
     if (fence) {
-      const body: string[] = [];
-      i++;
-      while (i < lines.length && !/^\s*```/.test(lines[i])) body.push(lines[i++]);
-      i++;
-      blocks.push({ t: "code", lang: fence[1], body: body.join("\n") });
+      const end = fenceEnd(lines, i + 1, fence[1]);
+      const body = lines.slice(i + 1, end);
+      i = end + 1;
+      blocks.push({ t: "code", lang: fence[2], body: body.join("\n") });
       continue;
     }
     const h = line.match(/^(#{1,6})\s+(.+?)\s*#*\s*$/);
@@ -119,7 +139,7 @@ function parseBlocks(lines: string[]): Block[] {
               break;
             }
             if (mm && mm[1].length > indent) sub.push(l);
-            else if (/^\s+/.test(l) && sub.length) sub.push(l);
+            else if (/^\s+/.test(l) && (sub.length || FENCE.test(l))) sub.push(l); // a fence under the item's words is its own block
             else if (/^\s+/.test(l) || (!mm && sub.length === 0)) text.push(l.trim()); // lazy continuation
             else break;
             i++;
@@ -133,7 +153,7 @@ function parseBlocks(lines: string[]): Block[] {
     }
     const p: string[] = [line.trim()];
     i++;
-    while (i < lines.length && lines[i].trim() && !/^(\s*```|#{1,6}\s|\s*>|\s*\||\s*([-*+]|\d+[.)])\s)/.test(lines[i]) && !/^\s*([-*_])(\s*\1){2,}\s*$/.test(lines[i])) p.push(lines[i++].trim());
+    while (i < lines.length && lines[i].trim() && !/^(\s*```|\s*~~~|#{1,6}\s|\s*>|\s*\||\s*([-*+]|\d+[.)])\s)/.test(lines[i]) && !/^\s*([-*_])(\s*\1){2,}\s*$/.test(lines[i])) p.push(lines[i++].trim());
     blocks.push({ t: "p", lines: p });
   }
   return blocks;
