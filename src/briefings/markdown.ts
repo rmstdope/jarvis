@@ -51,6 +51,29 @@ type Block =
   | { t: "table"; header: string[]; rows: string[][] }
   | { t: "list"; ordered: boolean; items: { text: string; children: Block[] }[] };
 
+/** A line that opens or closes a fenced code block: three or more ``` or ~~~, then the language. */
+const FENCE = /^\s*(`{3,}|~{3,})(\S*)/;
+/** A fence that is the first thing in a list item. */
+const ITEM_FENCE = /^\s*(?:[-*+]|\d+[.)])\s+(`{3,}|~{3,})/;
+/** The index of the line that closes the fence opened by `mark` at `from - 1`, or `lines.length` when none does. */
+function fenceEnd(lines: string[], from: number, mark: string): number {
+  let i = from;
+  while (i < lines.length && !lines[i].match(FENCE)?.[1].startsWith(mark)) i++;
+  return i;
+}
+
+/** `src` without its fenced code blocks: each one, fences included, becomes one empty line. */
+export function outsideFences(src: string): string {
+  const lines = src.split(/\r?\n/);
+  const out: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const mark = (lines[i].match(FENCE) ?? lines[i].match(ITEM_FENCE))?.[1];
+    if (mark) i = fenceEnd(lines, i + 1, mark);
+    out.push(mark ? "" : lines[i]);
+  }
+  return out.join("\n");
+}
+
 function parseBlocks(lines: string[]): Block[] {
   const blocks: Block[] = [];
   let i = 0;
@@ -60,13 +83,12 @@ function parseBlocks(lines: string[]): Block[] {
       i++;
       continue;
     }
-    const fence = line.match(/^\s*```(\S*)/);
+    const fence = line.match(FENCE);
     if (fence) {
-      const body: string[] = [];
-      i++;
-      while (i < lines.length && !/^\s*```/.test(lines[i])) body.push(lines[i++]);
-      i++;
-      blocks.push({ t: "code", lang: fence[1], body: body.join("\n") });
+      const end = fenceEnd(lines, i + 1, fence[1]);
+      const body = lines.slice(i + 1, end);
+      i = end + 1;
+      blocks.push({ t: "code", lang: fence[2], body: body.join("\n") });
       continue;
     }
     const h = line.match(/^(#{1,6})\s+(.+?)\s*#*\s*$/);
@@ -103,9 +125,20 @@ function parseBlocks(lines: string[]): Block[] {
       while (i < lines.length) {
         const m = lines[i].match(/^(\s*)([-*+]|\d+[.)])\s+(.*)$/);
         if (m && m[1].length === indent) {
-          const text = [m[3]];
-          i++;
+          const text: string[] = [];
           const sub: string[] = [];
+          // A fenced block belongs to the item up to its closing line, however its lines are indented.
+          const takeFence = (first: string, mark: string): void => {
+            const end = fenceEnd(lines, i + 1, mark);
+            sub.push(first, ...lines.slice(i + 1, end + 1));
+            i = end + 1;
+          };
+          const own = m[3].match(FENCE);
+          if (own) takeFence(m[3], own[1]);
+          else {
+            text.push(m[3]);
+            i++;
+          }
           while (i < lines.length) {
             const l = lines[i];
             const mm = l.match(/^(\s*)([-*+]|\d+[.)])\s+/);
@@ -118,14 +151,19 @@ function parseBlocks(lines: string[]): Block[] {
               }
               break;
             }
+            const fenced = /^\s/.test(l) ? (l.match(FENCE) ?? l.match(ITEM_FENCE)) : null;
+            if (fenced) {
+              takeFence(l, fenced[1]);
+              continue;
+            }
             if (mm && mm[1].length > indent) sub.push(l);
             else if (/^\s+/.test(l) && sub.length) sub.push(l);
             else if (/^\s+/.test(l) || (!mm && sub.length === 0)) text.push(l.trim()); // lazy continuation
             else break;
             i++;
           }
-          const minIndent = Math.min(...sub.filter((s) => s.trim()).map((s) => s.match(/^\s*/)![0].length), 99);
-          items.push({ text: text.join(" "), children: sub.length ? parseBlocks(sub.map((s) => s.slice(Math.min(minIndent, s.length)))) : [] });
+          const minIndent = Math.min(...(own ? sub.slice(1) : sub).filter((s) => s.trim()).map((s) => s.match(/^\s*/)![0].length), 99);
+          items.push({ text: text.join(" "), children: sub.length ? parseBlocks(sub.map((s) => s.slice(Math.min(minIndent, s.match(/^\s*/)![0].length)))) : [] });
         } else break;
       }
       blocks.push({ t: "list", ordered, items });
@@ -133,7 +171,7 @@ function parseBlocks(lines: string[]): Block[] {
     }
     const p: string[] = [line.trim()];
     i++;
-    while (i < lines.length && lines[i].trim() && !/^(\s*```|#{1,6}\s|\s*>|\s*\||\s*([-*+]|\d+[.)])\s)/.test(lines[i]) && !/^\s*([-*_])(\s*\1){2,}\s*$/.test(lines[i])) p.push(lines[i++].trim());
+    while (i < lines.length && lines[i].trim() && !/^(\s*```|\s*~~~|#{1,6}\s|\s*>|\s*\||\s*([-*+]|\d+[.)])\s)/.test(lines[i]) && !/^\s*([-*_])(\s*\1){2,}\s*$/.test(lines[i])) p.push(lines[i++].trim());
     blocks.push({ t: "p", lines: p });
   }
   return blocks;

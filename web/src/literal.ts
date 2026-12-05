@@ -1,4 +1,5 @@
 /** The "As written" view of a text item: the guess of which side to open on, and the per-item choice (jv-nln). */
+import { outsideFences } from "../../src/briefings/markdown.ts";
 import { getPref, setPref } from "./prefs.ts";
 
 /** The two sides of an item's text switch. */
@@ -30,6 +31,9 @@ export function looksLikeLog(body: string): boolean {
   }
   return hits >= 3 || frames >= 2;
 }
+
+/** True when a text item should open As written: what is outside its fenced code blocks looks like a log (jv-rtp). */
+export function opensAsWritten(body: string): boolean { return looksLikeLog(outsideFences(body)); }
 
 const key = (id: string): string => `jv.text.${id}`;
 /** The side the person last pressed for this item in this browser, or null when they never did. */

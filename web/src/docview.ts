@@ -9,7 +9,8 @@ import { kindLabel, speakerTurns } from "./transcript.ts";
 import { entryLine, fmtDate, h } from "./ui.ts";
 import { editNoteInPlace, type NoteEditor } from "./noteedit.ts";
 import { presentControl } from "./presentations.ts";
-import { looksLikeLog, setTextSidePref, textSidePref, type TextSide } from "./literal.ts";
+import { addCopyStrips, copyButton } from "./codecopy.ts";
+import { opensAsWritten, setTextSidePref, textSidePref, type TextSide } from "./literal.ts";
 import { initiativeLabel, progress, tagPills } from "./pages/common.ts";
 import { onInitiativeProgress } from "./initiativeBus.ts";
 import { renderMarkdown } from "../../src/briefings/markdown.ts";
@@ -116,24 +117,22 @@ async function itemPage(id: string, ctx: DocCtx, reload: () => void): Promise<Pa
   }
   const formatted = (): HTMLElement => item.source === "meeting"
     ? h("div", { class: "jv-transcript" }, ...speakerTurns(item.body).map((t) => h("div", { class: "jv-turn" }, t.speaker ? h("div", { class: "jv-who" }, t.speaker) : null, h("p", {}, t.text))))
-    : h("div", { class: "body-md jv-text", html: renderMarkdown(item.body, { breaks: !MACHINE_WRAPPED.has(item.source) }) });
+    : markdownBody();
+  const markdownBody = (): HTMLElement => {
+    const body = h("div", { class: "body-md jv-text", html: renderMarkdown(item.body, { breaks: !MACHINE_WRAPPED.has(item.source) }) });
+    addCopyStrips(body, ctx.copiedMs);
+    return body;
+  };
   const text = h("div", {});
   let sw: HTMLElement | null = null;
   let shownSide: TextSide = "formatted";
   if (!item.body.trim()) text.append(h("p", { class: "muted" }, "Nothing written here yet."));
   else if (item.source === "meeting") text.append(formatted());
   else {
-    let side: TextSide = textSidePref(item.id) ?? (looksLikeLog(item.body) ? "literal" : "formatted");
+    let side: TextSide = textSidePref(item.id) ?? (opensAsWritten(item.body) ? "literal" : "formatted");
     const sides: [TextSide, string][] = [["formatted", "Formatted"], ["literal", "As written"]];
     const btns = sides.map(([s, label]) => h("button", { type: "button", onClick: () => { side = s; setTextSidePref(item.id, s); draw(); btns[s === "literal" ? 1 : 0]!.focus(); } }, label));
-    let reset: ReturnType<typeof setTimeout> | undefined;
-    const copy = h("button", { type: "button", class: "jv-copy", onClick: () => {
-      void Promise.resolve().then(() => navigator.clipboard.writeText(item.body)).then(() => "Copied", () => "Couldn't copy").then((label) => {
-        copy.textContent = label;
-        clearTimeout(reset);
-        reset = setTimeout(() => { copy.textContent = "Copy"; }, ctx.copiedMs ?? 2000);
-      });
-    } }, "Copy");
+    const copy = copyButton(() => item.body, ctx.copiedMs);
     const draw = () => {
       btns.forEach((b, i) => b.setAttribute("aria-pressed", String(sides[i]![0] === side)));
       shownSide = side;

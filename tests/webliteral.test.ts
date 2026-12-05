@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { looksLikeLog } from "../web/src/literal.ts";
+import { looksLikeLog, opensAsWritten } from "../web/src/literal.ts";
 
 const trace = `Checkout fails after the 14:02 deploy
 java.lang.IllegalStateException: cart is empty
@@ -28,5 +28,17 @@ describe("looksLikeLog (jv-nln)", () => {
     expect(looksLikeLog("We met on Friday and agreed to ship.\n\nMore thoughts follow.")).toBe(false);
     expect(looksLikeLog("")).toBe(false);
     expect(looksLikeLog("Use this:\n    npm install\nthen run it.")).toBe(false);
+  });
+});
+
+describe("opensAsWritten (jv-rtp)", () => {
+  const fenced = (f: string) => `## What happened\n${f}\n${trace}\n${f}\nNext`;
+  test("a log that is all inside fences does not open As written", () => {
+    for (const f of ["```", "~~~"]) expect(opensAsWritten(fenced(f))).toBe(false);
+  });
+  test("a bare log, a log outside a fence, and indented code still do", () => {
+    expect(opensAsWritten(trace)).toBe(true);
+    expect(opensAsWritten(`${fenced("```")}\nERROR a\nWARN b\nERROR c`)).toBe(true);
+    expect(opensAsWritten("x\n\n    a = 1\n    b = 2")).toBe(true);
   });
 });

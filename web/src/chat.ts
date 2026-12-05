@@ -7,6 +7,7 @@ import { kindLabel } from "./transcript.ts";
 import { drawCard, keptCount, type ChoiceOption, type WebChange } from "./changes.ts";
 import { h, modal, toast } from "./ui.ts";
 import { escapePath, findMention, headerFor, middleCut, narrow, splitPath, type DirEntry } from "./atpath.ts";
+import { addCopyStrips } from "./codecopy.ts";
 import { renderMarkdown } from "../../src/briefings/markdown.ts";
 
 export interface Scope { type: "jarvis" | "item" | "briefing" | "initiative"; ids: string[]; }
@@ -102,7 +103,7 @@ export function shapeMentions(text: string, known: Set<string> | null, streaming
   return out;
 }
 /** Build the chat view. `navigate` changes the hash; `onChange` fires when the conversation changes. */
-export function createChat(opts: { navigate: (hash: string) => void; onChange?: () => void; openQuietly?: (ref: DocRef, title: string, kind: string) => void; showDoc?: (ref: DocRef, title: string, kind: string) => void; /** A change of the conversation gave an item a new title (a rename, or its undo). */ renamed?: (ref: DocRef, title: string) => void; shownKey?: () => string | null; now?: () => Date; undoMs?: number; slowMs?: number }): Chat {
+export function createChat(opts: { navigate: (hash: string) => void; onChange?: () => void; openQuietly?: (ref: DocRef, title: string, kind: string) => void; showDoc?: (ref: DocRef, title: string, kind: string) => void; /** A change of the conversation gave an item a new title (a rename, or its undo). */ renamed?: (ref: DocRef, title: string) => void; shownKey?: () => string | null; now?: () => Date; undoMs?: number; slowMs?: number; /** How long a code block's Copy reads Copied / Couldn't copy, in ms (2000 by default). */ copiedMs?: number }): Chat {
   const now = opts.now ?? (() => new Date());
   const newId = (): string => `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
   let conv = restore();
@@ -291,6 +292,21 @@ export function createChat(opts: { navigate: (hash: string) => void; onChange?: 
       h("a", { class: "jv-card-link", href: "#/browse" }, h("b", {}, "Browse & search"), h("small", {}, "Find anything your team captured")),
       h("a", { class: "jv-card-link", href: "#/capture" }, h("b", {}, "Capture"), h("small", {}, "Save a note or a link"))));
   }
+  /** The finished answers' elements: redraws reuse them, so a code block's Copy keeps what it reads. */
+  const answers = new WeakMap<Msg, Map<string, HTMLElement>>();
+  function answerEl(m: Msg, at: "before" | "after", html: string): HTMLElement {
+    if (m.status === "streaming") return h("div", { class: "jv-answer", html });
+    const made = answers.get(m) ?? new Map<string, HTMLElement>();
+    answers.set(m, made);
+    const key = `${at}:${html}`;
+    let el = made.get(key);
+    if (!el) {
+      el = h("div", { class: "jv-answer", html });
+      addCopyStrips(el, opts.copiedMs);
+      made.set(key, el);
+    }
+    return el;
+  }
   function drawMessage(m: Msg): HTMLElement {
     if (m.role === "user") return h("div", { class: "jv-msg jv-user" }, m.files?.length ? h("div", { class: "jv-fchips" }, ...m.files.map((f) => h("span", { class: "jv-file", title: f.name }, h("span", { class: "jv-fn" }, `📄 ${f.name}`), ` · ${fileSize(f.size)}`))) : null, m.text);
     const parts: (HTMLElement | null)[] = [];
@@ -305,12 +321,12 @@ export function createChat(opts: { navigate: (hash: string) => void; onChange?: 
     }
     const at = m.changes?.length ? Math.min(m.changesAt ?? 0, m.text.length) : 0;
     const before = m.text.slice(0, at), after = m.text.slice(at);
-    const say = (t: string) => (t.trim() ? h("div", { class: "jv-answer", html: renderMarkdown(shapeMentions(t, knownInitiatives, m.status === "streaming")) }) : null);
-    if (m.status !== "failed") parts.push(say(before));
+    const say = (at: "before" | "after", t: string) => (t.trim() ? answerEl(m, at, renderMarkdown(shapeMentions(t, knownInitiatives, m.status === "streaming"))) : null);
+    if (m.status !== "failed") parts.push(say("before", before));
     parts.push(drawCard(m.changes ?? [], String(conv.messages.indexOf(m)), { onUndo: (c) => void undoOne(m, c), onUndoAll: () => void undoEverything(m) }, { me: name, now: now(), chosen: (c) => chosenOption(m, c) }));
     if (m.status === "failed") parts.push(h("div", { class: "jv-failed" }, "Something went wrong and I couldn't answer.", h("button", { class: "jv-retry", onClick: () => retry(m) }, "Try again")));
     else {
-      if (m.text) parts.push(say(after));
+      if (m.text) parts.push(say("after", after));
       else if (m.status === "streaming" && !steps.length) parts.push(h("div", { class: "jv-answer muted" }, "…"));
       if (empty) parts.push(h("div", { class: "jv-noanswer" }, "I finished without writing an answer.", h("button", { class: "jv-retry", onClick: () => retry(m) }, "Try again")));
       if (m.status === "stopped") parts.push(h("div", { class: "jv-stopped muted small" }, "Stopped."));
@@ -357,9 +373,12 @@ export function createChat(opts: { navigate: (hash: string) => void; onChange?: 
     bar.replaceChildren(h("button", { class: "jv-clip", title: "Attach files", "aria-label": "Attach files", disabled: off ? "" : null, onClick: () => picker.click() }, "📎"), h("span", { class: "jv-hint" }, answering ? "Esc to stop" : "Enter to send · Shift+Enter for a new line"), action);
   }
   function render(): void {
+    const focused = document.activeElement as HTMLElement | null;
+    const refocus = focused && col.contains(focused) && focused.classList.contains("jv-copy") ? focused : null;
     col.replaceChildren();
     if (conv.messages.length === 0) drawFirstScreen();
     else col.append(...conv.messages.map(drawMessage));
+    if (refocus?.isConnected) refocus.focus({ preventScroll: true });
     drawComposer();
   }
 

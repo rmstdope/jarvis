@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { parseBriefingBody, parseLenientJson, BriefingParseError } from "../src/briefings/parser.ts";
 import { splitBriefing, serializeBriefing } from "../src/briefings/frontmatter.ts";
 import { buildToc, collectHeadings } from "../src/briefings/toc.ts";
-import { renderMarkdown, renderInline } from "../src/briefings/markdown.ts";
+import { renderMarkdown, renderInline, outsideFences } from "../src/briefings/markdown.ts";
 import { componentNames, listComponents, COMPONENT_COUNT, sanitizeSvg } from "../src/briefings/components.ts";
 import { renderBriefingHtml, flattenText } from "../src/briefings/render.ts";
 import { routeBlockEdge, resetMarkerCounter, wrapText } from "../src/briefings/diagrams.ts";
@@ -296,5 +296,30 @@ describe("confluence", () => {
     expect(html).toContain("background:var(--jv-code-bg, #f8fafc)");
     expect(html).toContain("background:var(--jv-head-bg, #f3f4f6)");
     expect(html).toContain('style="background:var(--jv-row-hl, #e3fcef)"');
+  });
+});
+
+describe("fences (jv-rtp)", () => {
+  test("~~~ is a code block, and a longer fence holds a shorter one", () => {
+    expect(renderMarkdown("a\n~~~sh\nls\n~~~\nb")).toBe('<p>a</p>\n<pre><code class="language-sh">ls</code></pre>\n<p>b</p>');
+    expect(renderMarkdown("````\n```\nx\n~~~\n````\nafter")).toBe("<pre><code>```\nx\n~~~</code></pre>\n<p>after</p>");
+  });
+  test("a fence directly under a list item's words is its code block", () => {
+    expect(renderMarkdown("- run\n  ```\n  ls\n  ```")).toBe("<ul><li>run<pre><code>ls</code></pre></li></ul>");
+  });
+  test("a list item's fence runs to its closing line, whatever the lines' indent, as outsideFences reads it", () => {
+    expect(renderMarkdown("- step\n  ```\nERROR a\n\nERROR b\n  ```\nafter")).toBe("<ul><li>step<pre><code>ERROR a\n\nERROR b</code></pre></li></ul>\n<p>after</p>");
+    expect(renderMarkdown("- ```\n  ls\n  ```\nafter")).toBe("<ul><li><pre><code>ls</code></pre></li></ul>\n<p>after</p>");
+    expect(outsideFences("- ```\n  ls\n  ```\nafter")).toBe("\nafter");
+  });
+  test("a nested item that starts with a fence ends at its closing line", () => {
+    const src = "- a\n  - ```\n    ls\n    ```\n- b\n\nafter";
+    expect(renderMarkdown(src)).toBe("<ul><li>a<ul><li><pre><code>ls</code></pre></li></ul></li><li>b</li></ul>\n<p>after</p>");
+    expect(outsideFences(src)).toBe("- a\n\n- b\n\nafter");
+  });
+  test("outsideFences keeps only what is not in a fenced block", () => {
+    expect(outsideFences("a\n```\nERROR\n```\nb\n~~~\nWARN\n~~~")).toBe("a\n\nb\n");
+    expect(outsideFences("a\n````\n```\nERROR")).toBe("a\n");
+    expect(outsideFences("    at x\ny")).toBe("    at x\ny");
   });
 });

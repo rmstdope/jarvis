@@ -1138,3 +1138,31 @@ describe("same-titled items: the question with buttons (jv-bt4)", () => {
     expect((qa(".jv-chip")[0] as HTMLElement).title).toBe("Weekly sync · 14:30");
   });
 });
+
+describe("code blocks in answers (jv-rtp)", () => {
+  test("the same words before and after a change card are both kept", async () => {
+    const change = { id: "c1", ok: true, kind: "task", verb: "Created task", items: [], summary: "t" };
+    await setup({ answer: () => ({ stream: async (push) => { push({ type: "message", text: "Done." }); push({ type: "change", change }); push({ type: "message", text: "Done." }); push({ type: "done" }); } }) });
+    await ask("do it");
+    expect(qa(".jv-answer").map((e) => e.textContent)).toEqual(["Done.", "Done."]);
+  });
+  test("no strip while streaming; one after, whose state and focus survive a redraw", async () => {
+    let finish!: () => void;
+    const held = new Promise<void>((r) => { finish = r; });
+    const copied: string[] = [];
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (t: string) => { copied.push(t); } } });
+    const chat = await setup({ answer: () => ({ stream: async (push) => { push({ type: "message", text: "Run:\n\n```sh\ngit revert 3f9c2e1\nbun run jarvis sync\n```" }); await held; push({ type: "done" }); } }) });
+    await ask("how do I roll back?");
+    expect(q(".jv-answer pre")).not.toBeNull();
+    expect(qa(".jv-answer .jv-copy").length).toBe(0);
+    finish();
+    await env.tick(60);
+    const btn = q(".jv-answer .jv-code > .jv-litbar > .jv-copy");
+    btn.focus(); btn.click();
+    await env.tick(5);
+    expect(copied).toEqual(["git revert 3f9c2e1\nbun run jarvis sync"]);
+    chat.redraw();
+    expect(q(".jv-answer .jv-copy").textContent).toBe("Copied");
+    expect(document.activeElement).toBe(q(".jv-answer .jv-copy"));
+  });
+});

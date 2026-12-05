@@ -54,6 +54,48 @@ describe("note-like tabs", () => {
     const pressed = [...el.querySelectorAll(".jv-seg button")].map((b) => b.getAttribute("aria-pressed"));
     expect(pressed).toEqual(["false", "true"]);
   });
+  const fencedNote = "## What happened\n**Every** session fails.\n\n```java\njava.lang.IllegalStateException: cart is empty\n    at com.shop.Cart.checkout(Cart.java:88)\n    at com.shop.Api.post(Api.java:41)\n```\n\n~~~\ngit revert 3f9c2e1\n~~~";
+  test("a note with its trace in a code block opens Formatted (jv-rtp)", async () => {
+    serve(item({ body: fencedNote }));
+    const el = await open({ type: "item", id: "n1" });
+    expect(el.querySelector("pre.jv-literal")).toBeNull();
+    expect(el.querySelector(".jv-text h2")).not.toBeNull();
+  });
+  test("Edit on a fenced-trace note opens the formatted editor (jv-rtp)", async () => {
+    env.routes.set("GET /api/item/n1", () => ({ json: { item: item({ body: fencedNote }), edges: [], editable: true } }));
+    const el = await open({ type: "item", id: "n1" });
+    (el.querySelector("[data-edit]") as HTMLElement).click();
+    expect(el.querySelector(".ProseMirror")).not.toBeNull();
+    expect(el.querySelector("textarea.jv-edarea")).toBeNull();
+    expect(el.querySelector(".jv-edit .jv-copy")).toBeNull();
+  });
+  test("a meeting transcript gets no strip, even with a fence in it (jv-rtp)", async () => {
+    serve(item({ source: "meeting", body: "Ann: run\n```\nls\n```" }));
+    const el = await open({ type: "item", id: "n1" });
+    expect(el.querySelector(".jv-copy")).toBeNull();
+  });
+  test("each code block has its own Copy strip before it, copying exactly its text (jv-rtp)", async () => {
+    serve(item({ body: fencedNote }));
+    const copied: string[] = [];
+    let fail = false;
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (t: string) => { if (fail) throw new Error("no"); copied.push(t); } } });
+    const el = await open({ type: "item", id: "n1" }, ctx({ copiedMs: 40 } as never));
+    const blocks = [...el.querySelectorAll(".jv-text .jv-code")];
+    expect(blocks.length).toBe(2);
+    expect(blocks.map((b) => [b.firstElementChild!.className, b.firstElementChild!.textContent, b.lastElementChild!.tagName])).toEqual([["jv-litbar", "Copy", "PRE"], ["jv-litbar", "Copy", "PRE"]]);
+    const [a, b] = blocks.map((x) => x.querySelector("button.jv-copy") as HTMLElement);
+    a!.focus(); a!.click(); await new Promise((r) => setTimeout(r, 5));
+    expect(copied).toEqual(["java.lang.IllegalStateException: cart is empty\n    at com.shop.Cart.checkout(Cart.java:88)\n    at com.shop.Api.post(Api.java:41)"]);
+    expect([a!.textContent, b!.textContent]).toEqual(["Copied", "Copy"]);
+    expect(document.activeElement).toBe(a!);
+    fail = true; b!.click(); await new Promise((r) => setTimeout(r, 5));
+    expect(b!.textContent).toBe("Couldn't copy");
+    await new Promise((r) => setTimeout(r, 70));
+    expect([a!.textContent, b!.textContent]).toEqual(["Copy", "Copy"]);
+    const css = await Bun.file(new URL("../web/src/styles.css", import.meta.url)).text();
+    expect(css).toMatch(/\.jv-code > pre\s*\{[^}]*white-space:pre;[^}]*overflow-x:auto/);
+    expect(css).not.toMatch(/\.jv-code\s*\{[^}]*overflow:hidden/);
+  });
   test("a Markdown note opens Formatted; pressing As written shows its marks and keeps focus (jv-nln)", async () => {
     serve(item({ body: "## Plan\n- one\n- **two**" }));
     const el = await open({ type: "item", id: "n1" });
