@@ -3,6 +3,7 @@ import { existsSync, statSync } from "node:fs";
 import { join, normalize } from "node:path";
 import { canEditItem, editNote, EditError, isSummaryStale } from "./core/edit.ts";
 import { addFilter, readFilters } from "./core/filters.ts";
+import { captureFailureReason } from "./core/captureError.ts";
 import { browse, getItem, itemBySource, recent, setContext, setTags } from "./core/browse.ts";
 import { ingest, type CapturePayload } from "./core/ingest.ts";
 import { search, type SearchMode } from "./core/search.ts";
@@ -47,8 +48,15 @@ route("POST", "/api/capture", async (req, _u, _p, ctx) => {
     tags: Array.isArray(b.tags) ? (b.tags as string[]) : undefined,
     starred: typeof b.starred === "boolean" ? b.starred : undefined,
   };
-  const r = await ingest(ctx.dataDir, payload);
-  return json({ id: r.id, status: r.status, title: r.title });
+  try {
+    const r = await ingest(ctx.dataDir, payload);
+    return json({ id: r.id, status: r.status, title: r.title });
+  } catch (e) {
+    // J.A.R.V.I.S.'s own plain refusals keep their words (`handle` answers them).
+    if (e instanceof HttpError || e instanceof ModelsConfigError) throw e;
+    console.error(e); // the log keeps the cause; the page gets a plain sentence (jv-9eq)
+    return error(captureFailureReason(e, ctx.dataDir), 500);
+  }
 });
 
 route("GET", "/api/search", async (_r, url, _p, ctx) => {

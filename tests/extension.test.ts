@@ -29,6 +29,9 @@ describe("extension", () => {
     expect(readFileSync(join(out, "content.js"), "utf8")).toContain("Readability");
     expect(readFileSync(join(out, "background.js"), "utf8")).toContain("isBlocked");
   }, 30000);
+  test("a long folder name wraps inside the popup's message line (jv-9eq)", () => {
+    expect(readFileSync(join(import.meta.dir, "..", "extension", "static", "popup.html"), "utf8")).toContain("#msg{overflow-wrap:anywhere}");
+  });
   test("agent instructions ship with the repo", () => {
     const doc = readFileSync(join(import.meta.dir, "..", "docs", "AGENT-INSTRUCTIONS.md"), "utf8");
     expect(doc).toContain("jarvis tasks");
