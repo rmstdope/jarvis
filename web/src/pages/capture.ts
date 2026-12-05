@@ -32,11 +32,12 @@ export async function viewCapture(ctx: Ctx): Page {
     const held = document.activeElement === btn;
     sending = true; paint(); btn.textContent = "Capturing…"; problem.replaceChildren();
     try {
-      const r = await api.capture(t, body.getMarkdown());
-      // The page stays drawn behind the item's tab, and the sidebar shows it again as it is: blank it for the next note (jv-ggu).
-      title.value = ""; body.setMarkdown("");
+      const md = body.getMarkdown();
+      const r = await api.capture(t, md);
+      // The page stays drawn behind the item's tab, and the sidebar shows it again as it is: blank it for the next note (jv-ggu),
+      // unless words were typed while it was sending, which stay on the page and in the draft.
+      if (title.value.trim() === t && body.getMarkdown() === md) { title.value = ""; body.setMarkdown(""); delPref(KEY_CAPTURE); }
       sending = false; btn.textContent = "Capture"; paint();
-      delPref(KEY_CAPTURE);
       toast(`Captured: ${t}`);
       location.hash = `#/item/${r.id}`;
     } catch (e) {
