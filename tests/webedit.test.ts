@@ -3,7 +3,7 @@ import { boot, button, go, ITEM, q, qa, text, type } from "./webBoot.ts";
 import type { WebEnv } from "./webEnv.ts";
 import { noteTiming } from "../web/src/noteedit.ts";
 import { editorOf, linkRoom } from "../web/src/editor/richtext.ts";
-import { TextSelection } from "prosemirror-state";
+import { NodeSelection, TextSelection } from "prosemirror-state";
 
 let env: WebEnv | undefined;
 noteTiming.delayMs = 10;
@@ -342,5 +342,45 @@ describe("the words a link will go on stay highlighted (jv-72q)", () => {
     expect((q(".jv-edit") as HTMLElement).style.paddingTop).toBe("30px"); // stays under the pointer
     document.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
     expect((q(".jv-edit") as HTMLElement).style.paddingTop).toBe("");
+  });
+
+  test("focus coming back to the text by keyboard closes the field too", async () => {
+    await start();
+    select(at("beta"), at("beta") + 4);
+    link();
+    rich().view.dom.dispatchEvent(new Event("focus"));
+    expect(closed()).toBe(true);
+    expect(lit()).toBe("");
+    expect(sel()).toEqual([at("beta"), at("beta") + 4]);
+  });
+
+  test("room made for a click that turns into a drag goes when the drag ends", async () => {
+    await start();
+    select(at("beta"), at("beta") + 4);
+    rich().view.coordsAtPos = () => ({ top: 70, bottom: 90, left: 0, right: 0 });
+    (q(".jv-linkpop") as HTMLElement).getBoundingClientRect = () => ({ top: 50, bottom: 96, height: 46 }) as DOMRect;
+    link();
+    q(".jv-edit .ProseMirror p").dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    document.dispatchEvent(new Event("dragend"));
+    expect((q(".jv-edit") as HTMLElement).style.paddingTop).toBe("");
+  });
+
+  test("a selected image is outlined", async () => {
+    await open({ body: "see ![plan](/p.png) here\n" });
+    await edit();
+    const v = rich().view;
+    v.dispatch(v.state.tr.setSelection(NodeSelection.create(v.state.doc, 5)));
+    link();
+    expect(q(".jv-edit img:not(.ProseMirror-separator)").closest(".jv-linkhl")).not.toBeNull();
+  });
+
+  test("an address inserted at the cursor is followed by plain text", async () => {
+    await start();
+    select(at("omega"));
+    link();
+    url().value = "x.test/z";
+    button("Apply")!.click();
+    rich().view.dispatch(rich().view.state.tr.insertText("!"));
+    expect(rich().getMarkdown()).toContain("](https://x.test/z)!omega");
   });
 });

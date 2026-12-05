@@ -178,13 +178,12 @@ export function createRichText(o: { markdown: string; placeholder?: string; onCh
     return true;
   };
   // A pinned toolbar covers the top of the window: keep the typing cursor below it.
-  const margin = {
-    get top(): number { return window.getComputedStyle(bar).position === "sticky" ? bar.offsetHeight + 5 : 5; },
-    bottom: 5, left: 5, right: 5,
-  };
+  const pinned = (): number => (window.getComputedStyle(bar).position === "sticky" ? bar.offsetHeight : 0);
+  const margin = { get top(): number { return pinned() + 5; }, bottom: 5, left: 5, right: 5 };
+  const threshold = { get top(): number { return pinned(); }, bottom: 0, left: 0, right: 0 };
   const view: EditorView = new EditorView(area, {
     scrollMargin: margin,
-    scrollThreshold: margin,
+    scrollThreshold: threshold,
     state: stateFor(o.markdown),
     attributes: { "aria-label": "Text", role: "textbox", "aria-multiline": "true", ...(o.placeholder ? { "data-placeholder": o.placeholder, "aria-placeholder": o.placeholder } : {}) },
     nodeViews: { list_item: itemView },
@@ -246,12 +245,21 @@ export function createRichText(o: { markdown: string; placeholder?: string; onCh
     if (scroller && room.scroll) scroller.scrollTop -= room.scroll;
     if (room.pad) area.style.paddingTop = `${room.pad}px`;
   };
+  // So does reaching the text by keyboard: the field is never open while the text is being typed in.
+  view.dom.addEventListener("focus", () => hideLink());
   // A click in the text closes the field. The room stays until the button is up, so the click lands where aimed.
   area.addEventListener("mousedown", () => {
     if (popover.hidden) return;
     hideLink(true);
-    document.addEventListener("mouseup", unpad, { once: true });
-  });
+    // A drag of the selected words ends without a mouseup.
+    const released = (): void => {
+      unpad();
+      document.removeEventListener("mouseup", released);
+      document.removeEventListener("dragend", released);
+    };
+    document.addEventListener("mouseup", released);
+    document.addEventListener("dragend", released);
+  }, true);
   const apply = (): void => {
     let href = url.value.trim();
     if (!href) return closeLink();
