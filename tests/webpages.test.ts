@@ -341,6 +341,39 @@ describe("Capture", () => {
     expect(text(".jv-dtitle")).toBe("On-call rollout");
     expect(localStorage.getItem("jv.capture")).toBeNull();
   });
+  test("after capturing, Capture from the sidebar is an empty page with a working button (jv-ggu)", async () => {
+    env = await boot("#/capture", { setup: ok });
+    type(titleField(), "My note"); write("Hello");
+    button("Capture")!.click();
+    await env.tick(80);
+    expect(text(".jv-dtitle")).toBe("On-call rollout");
+    (q('.jv-nav[data-route="capture"]') as HTMLAnchorElement).click();
+    await env.tick(60);
+    expect(text(".jv-pt")).toBe("Capture");
+    expect(titleField().value).toBe("");
+    expect(rich().getMarkdown()).toBe("");
+    const btn = q(".jv-write button[type=submit]") as HTMLButtonElement;
+    expect(btn.textContent).toBe("Capture");
+    type(titleField(), "Next"); write("More");
+    expect(btn.disabled).toBe(false);
+  });
+  test("words typed while a capture is under way stay on the page and in the draft (jv-ggu)", async () => {
+    let release = () => {};
+    env = await boot("#/capture", { setup: (e) => { ok(e); e.routes.set("POST /api/capture", () => new Promise((r) => { release = () => r({ json: { id: "I1", status: "created" } }); })); } });
+    type(titleField(), "T"); write("B");
+    button("Capture")!.click();
+    write(" more");
+    release();
+    await env.tick(80);
+    (q('.jv-nav[data-route="capture"]') as HTMLAnchorElement).click();
+    await env.tick(60);
+    expect(titleField().value).toBe("T");
+    expect(rich().getMarkdown()).toBe("B more");
+    expect(JSON.parse(localStorage.getItem("jv.capture")!)).toEqual({ title: "T", md: "B more" });
+    const btn = q(".jv-write button[type=submit]") as HTMLButtonElement;
+    expect(btn.textContent).toBe("Capture");
+    expect(btn.disabled).toBe(false);
+  });
   test("⌘/Ctrl+Enter captures from outside the form too", async () => {
     env = await boot("#/capture", { setup: (e) => { e.routes.set("POST /api/capture", () => ({ json: { id: "I1", status: "created" } })); e.routes.set("GET /api/item/I1", () => ({ json: { item: ITEM, edges: [] } })); } });
     type(titleField(), "T"); write("B");
