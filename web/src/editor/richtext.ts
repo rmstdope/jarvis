@@ -4,8 +4,8 @@ import { history, redo, undo } from "prosemirror-history";
 import { keymap } from "prosemirror-keymap";
 import type { MarkType, Node, NodeType } from "prosemirror-model";
 import { liftListItem, sinkListItem, splitListItem, wrapInList } from "prosemirror-schema-list";
-import { EditorState, TextSelection, type Command } from "prosemirror-state";
-import { EditorView } from "prosemirror-view";
+import { EditorState, Plugin, PluginKey, TextSelection, type Command, type Transaction } from "prosemirror-state";
+import { Decoration, DecorationSet, EditorView } from "prosemirror-view";
 import { looksLikeLog } from "../literal.ts";
 import { h } from "../ui.ts";
 import { fromMarkdown, schema, toMarkdown } from "./markdown.ts";
@@ -88,6 +88,47 @@ function linkAt(state: EditorState): { from: number; to: number; href: string } 
   return range && { ...range, href: mark.attrs.href as string };
 }
 
+/** True while the link field is open: where the link will go is then drawn in the text (jv-72q). */
+const linking = new PluginKey<boolean>("linking");
+function linkTarget(state: EditorState): DecorationSet {
+  const { from, to, empty } = state.selection;
+  const range = empty ? linkAt(state) : { from, to };
+  if (!range) {
+    const caret = (): HTMLElement => h("span", { class: "jv-caret", "aria-hidden": "true" });
+    return DecorationSet.create(state.doc, [Decoration.widget(from, caret, { side: -1 })]);
+  }
+  const lit = { class: "jv-linkhl" };
+  const found = [Decoration.inline(range.from, range.to, lit)];
+  // An image or a block with no text of its own takes no inline mark: outline the node itself.
+  state.doc.nodesBetween(range.from, range.to, (node, pos) => {
+    if (node.isAtom && !node.isText && pos >= range.from && pos + node.nodeSize <= range.to) found.push(Decoration.node(pos, pos + node.nodeSize, lit));
+  });
+  return DecorationSet.create(state.doc, found);
+}
+const linkingPlugin = new Plugin<boolean>({
+  key: linking,
+  state: { init: () => false, apply: (tr, open) => (tr.getMeta(linking) as boolean | undefined) ?? open },
+  props: { decorations: (state) => (linking.getState(state) ? linkTarget(state) : null) },
+});
+
+/**
+ * How to bring words out from under the open link field: how far to scroll, and how much to move the
+ * text down where scrolling cannot. `top` and `bottom` are the words', `limit` the field's lower edge,
+ * `scrollable` how much text is hidden above that scrolling would bring down.
+ */
+export function linkRoom(o: { top: number; bottom: number; limit: number; viewBottom: number; scrollable: number }): { scroll: number; pad: number } {
+  const short = o.limit - o.top;
+  // Not covered, or too tall to fit below the field with part of it already showing: stay put.
+  if (short <= 0 || (o.bottom > o.limit && o.limit + o.bottom - o.top > o.viewBottom)) return { scroll: 0, pad: 0 };
+  const scroll = Math.max(0, Math.min(short, o.scrollable));
+  return { scroll, pad: short - scroll };
+}
+/** The element whose scrolling moves the editor's text. */
+function scrollerOf(el: HTMLElement): HTMLElement | null {
+  for (let e: HTMLElement | null = el; e; e = e.parentElement) if (/auto|scroll/.test(window.getComputedStyle(e).overflowY)) return e;
+  return null;
+}
+
 /** A checklist item: its box can be ticked. */
 function itemView(node: Node, view: EditorView, getPos: () => number | undefined) {
   if (node.attrs.checked === null) {
@@ -115,6 +156,7 @@ export function createRichText(o: { markdown: string; placeholder?: string; onCh
     doc: fromMarkdown(markdown),
     plugins: [
       history(),
+      linkingPlugin,
       keymap({
         "Mod-z": undo, "Mod-y": redo, "Shift-Mod-z": redo,
         "Mod-b": toggleMark(marks.strong!), "Mod-i": toggleMark(marks.em!),
@@ -135,7 +177,14 @@ export function createRichText(o: { markdown: string; placeholder?: string; onCh
     view.dispatch(view.state.tr.replaceSelectionWith(block).scrollIntoView());
     return true;
   };
+  // A pinned toolbar covers the top of the window: keep the typing cursor below it.
+  const margin = {
+    get top(): number { return window.getComputedStyle(bar).position === "sticky" ? bar.offsetHeight + 5 : 5; },
+    bottom: 5, left: 5, right: 5,
+  };
   const view: EditorView = new EditorView(area, {
+    scrollMargin: margin,
+    scrollThreshold: margin,
     state: stateFor(o.markdown),
     attributes: { "aria-label": "Text", role: "textbox", "aria-multiline": "true", ...(o.placeholder ? { "data-placeholder": o.placeholder, "aria-placeholder": o.placeholder } : {}) },
     nodeViews: { list_item: itemView },
@@ -154,7 +203,7 @@ export function createRichText(o: { markdown: string; placeholder?: string; onCh
   const run = (c: Command): void => { c(view.state, view.dispatch, view); view.focus(); };
   const button = (title: string, label: string, onPress: () => void, active?: (s: EditorState) => boolean) => {
     // mousedown is swallowed so the selection stays in the text
-    const el = h("button", { type: "button", title, "aria-label": title, onMousedown: (e: Event) => e.preventDefault(), onClick: () => { popover.hidden = true; onPress(); } }, label);
+    const el = h("button", { type: "button", title, "aria-label": title, onMousedown: (e: Event) => e.preventDefault(), onClick: () => { hideLink(); onPress(); } }, label);
     if (active) painters.push((s) => el.setAttribute("aria-pressed", String(active(s))));
     return el;
   };
@@ -167,7 +216,42 @@ export function createRichText(o: { markdown: string; placeholder?: string; onCh
     h("button", { type: "button", onMousedown: (e: Event) => e.preventDefault(), onClick: () => { menu.hidden = true; run(n ? setBlockType(nodes.heading!, { level: n }) : setBlockType(nodes.paragraph!)); } }, label)));
 
   const url = h("input", { type: "text", placeholder: "Paste or type a link", "aria-label": "Paste or type a link" });
-  const closeLink = (): void => { popover.hidden = true; view.focus(); };
+  const unpad = (): void => { area.style.paddingTop = ""; };
+  const hideLink = (keepRoom = false): void => {
+    if (popover.hidden) return;
+    const typing = popover.contains(document.activeElement);
+    popover.hidden = true;
+    if (!keepRoom) unpad();
+    view.dispatch(view.state.tr.setMeta(linking, false));
+    if (typing) view.focus();
+  };
+  const closeLink = (): void => { hideLink(); view.focus(); };
+  /** The cursor goes just after `end`, with nothing selected. */
+  const after = (tr: Transaction, end: number): Transaction => tr.setSelection(TextSelection.near(tr.doc.resolve(end), -1));
+  const makeRoom = (): void => {
+    const field = popover.getBoundingClientRect();
+    if (!field.height) return; // not laid out
+    const { from, to, empty } = view.state.selection;
+    const range = (empty ? linkAt(view.state) : null) ?? { from, to };
+    const scroller = scrollerOf(area);
+    // Text above the box that scrolls it: under a pinned toolbar, or scrolled out of the box itself.
+    const hidden = !scroller ? 0 : scroller === area ? area.scrollTop : bar.getBoundingClientRect().bottom - area.getBoundingClientRect().top;
+    const room = linkRoom({
+      top: view.coordsAtPos(range.from).top,
+      bottom: view.coordsAtPos(range.to, -1).bottom,
+      limit: field.bottom + 4,
+      viewBottom: scroller?.getBoundingClientRect().bottom || window.innerHeight,
+      scrollable: hidden,
+    });
+    if (scroller && room.scroll) scroller.scrollTop -= room.scroll;
+    if (room.pad) area.style.paddingTop = `${room.pad}px`;
+  };
+  // A click in the text closes the field. The room stays until the button is up, so the click lands where aimed.
+  area.addEventListener("mousedown", () => {
+    if (popover.hidden) return;
+    hideLink(true);
+    document.addEventListener("mouseup", unpad, { once: true });
+  });
   const apply = (): void => {
     let href = url.value.trim();
     if (!href) return closeLink();
@@ -181,22 +265,26 @@ export function createRichText(o: { markdown: string; placeholder?: string; onCh
     if (at) tr.removeMark(at.from, at.to, marks.link!).addMark(at.from, at.to, link);
     else if (empty) tr.replaceSelectionWith(schema.text(url.value.trim(), [link]), false);
     else tr.addMark(from, to, link);
+    if (at || !empty) after(tr, at ? at.to : to);
     view.dispatch(tr);
     closeLink();
   };
   const remove = (): void => {
     const { from, to, empty } = view.state.selection;
     const at = empty ? linkAt(view.state) : { from, to };
-    if (at) view.dispatch(view.state.tr.removeMark(at.from, at.to, marks.link!));
+    if (at) view.dispatch(after(view.state.tr.removeMark(at.from, at.to, marks.link!), at.to));
     closeLink();
   };
   popover.append(url, h("button", { type: "button", class: "primary", onClick: apply }, "Apply"), h("button", { type: "button", onClick: remove }, "Remove link"));
   url.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.metaKey && !e.ctrlKey) { e.preventDefault(); apply(); } });
   function openLink(): void {
     menu.hidden = true;
+    unpad();
     popover.hidden = false;
     url.value = linkAt(view.state)?.href ?? "";
-    url.focus();
+    url.focus({ preventScroll: true });
+    view.dispatch(view.state.tr.setMeta(linking, true)); // after focus has left: redrawing a focused editor moves its selection
+    makeRoom();
   }
 
   const mark = (title: string, label: string, type: MarkType) => button(title, label, () => run(toggleMark(type)), (s) => markActive(s, type));
@@ -235,7 +323,7 @@ export function createRichText(o: { markdown: string; placeholder?: string; onCh
       view.state.doc.descendants((n) => { found ||= n.isText ? !!n.text!.trim() : n.type === nodes.image || n.type === nodes.raw; return !found; });
       return found;
     },
-    setMarkdown: (markdown) => { view.updateState(stateFor(markdown)); paint(); },
+    setMarkdown: (markdown) => { hideLink(); view.updateState(stateFor(markdown)); paint(); },
     focus: () => { view.dispatch(view.state.tr.setSelection(TextSelection.atEnd(view.state.doc))); view.focus(); },
     destroy: () => view.destroy(),
   };
