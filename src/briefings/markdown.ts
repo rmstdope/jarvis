@@ -151,7 +151,7 @@ function parseBlocks(lines: string[]): Block[] {
               }
               break;
             }
-            const fenced = /^\s/.test(l) ? l.match(FENCE) : null;
+            const fenced = /^\s/.test(l) ? (l.match(FENCE) ?? l.match(ITEM_FENCE)) : null;
             if (fenced) {
               takeFence(l, fenced[1]);
               continue;

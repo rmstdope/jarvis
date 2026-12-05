@@ -312,6 +312,11 @@ describe("fences (jv-rtp)", () => {
     expect(renderMarkdown("- ```\n  ls\n  ```\nafter")).toBe("<ul><li><pre><code>ls</code></pre></li></ul>\n<p>after</p>");
     expect(outsideFences("- ```\n  ls\n  ```\nafter")).toBe("\nafter");
   });
+  test("a nested item that starts with a fence ends at its closing line", () => {
+    const src = "- a\n  - ```\n    ls\n    ```\n- b\n\nafter";
+    expect(renderMarkdown(src)).toBe("<ul><li>a<ul><li><pre><code>ls</code></pre></li></ul></li><li>b</li></ul>\n<p>after</p>");
+    expect(outsideFences(src)).toBe("- a\n\n- b\n\nafter");
+  });
   test("outsideFences keeps only what is not in a fenced block", () => {
     expect(outsideFences("a\n```\nERROR\n```\nb\n~~~\nWARN\n~~~")).toBe("a\n\nb\n");
     expect(outsideFences("a\n````\n```\nERROR")).toBe("a\n");
