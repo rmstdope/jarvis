@@ -462,6 +462,9 @@ describe("Capture", () => {
     await fail();
     expect(document.activeElement).toBe(titleField());
   });
+  test("a long folder name wraps inside the reason line (jv-9eq)", async () => {
+    expect(await Bun.file("web/src/styles.css").text()).toMatch(/\.jv-reason \{[^}]*overflow-wrap:anywhere/);
+  });
   test("the editor fills the window's height and scrolls inside itself, not the page (jv-hzh)", async () => {
     env = await boot("#/capture");
     const st = document.createElement("style");
