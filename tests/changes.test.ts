@@ -73,6 +73,15 @@ describe("change log (jv-oya.4)", () => {
     await log.undo(rows[0].id);
     expect(existsSync(join(t.dir, "docs", `${task}.md`))).toBe(false);
   });
+  test("a task-created Linked row records its parent change id", async () => {
+    const zoom = (await run("jarvis_capture_note", { text: "zoom drift", title: "Zoom drift" })).change.items[0].id;
+    const result = await runAny("jarvis_create_task", { title: "Order spare Zoom cameras", link: [zoom] });
+    if (!result.change) throw new Error("expected a change row");
+    const stored = JSON.parse(readFileSync(join(t.dir, ".index", "chat", "c1.json"), "utf8")) as { id: string; parentChangeId?: string }[];
+    expect(stored[2]).toMatchObject({ parentChangeId: result.change.id });
+    expect(result.more[0]).not.toHaveProperty("parentChangeId");
+    expect(log.list()[2]).not.toHaveProperty("parentChangeId");
+  });
   test("undoing a linked task first leaves its Linked row undone, not a conflict (jv-eit)", async () => {
     const zoom = (await run("jarvis_capture_note", { text: "zoom drift", title: "Zoom drift" })).change.items[0].id;
     await run("jarvis_create_task", { title: "Order spare Zoom cameras", link: [zoom] });

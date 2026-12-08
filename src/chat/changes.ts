@@ -54,7 +54,7 @@ export type Op =
   | { op: "task"; id: string; before: TaskBlock; after: TaskBlock }
   | { op: "initiative"; id: string; field: "title" | "goal" | "owner"; before: string; after: string }
   | { op: "edge"; src: string; dst: string; relation: Relation };
-interface Stored extends Change { ops: Op[] }
+interface Stored extends Change { ops: Op[]; parentChangeId?: string }
 
 /** Undo was refused because the item changed after the agent changed it. */
 export class UndoConflict extends Error {
@@ -117,16 +117,15 @@ export class ChangeLog {
   }
   /** The changes in the order they were made. */
   list(): Change[] {
-    return this.load().map(({ ops: _ops, ...c }) => c);
+    return this.load().map(({ ops: _ops, parentChangeId: _parentChangeId, ...c }) => c);
   }
   /** Record a change (`ops` empty or `undoable: false` when it cannot be reversed). */
-  record(c: Omit<Change, "id" | "undone" | "undoable"> & { undoable?: boolean }, ops: Op[]): Change {
+  record(c: Omit<Change, "id" | "undone" | "undoable"> & { undoable?: boolean }, ops: Op[], parentChangeId?: string): Change {
     const all = this.load();
-    const s: Stored = { ...c, id: ulid(), undone: false, undoable: c.ok && c.undoable !== false && ops.length > 0, ops };
+    const s: Stored = { ...c, id: ulid(), undone: false, undoable: c.ok && c.undoable !== false && ops.length > 0, ops, parentChangeId };
     all.push(s);
     this.save(all);
-    const { ops: _ops, ...out } = s;
-    return out;
+    return this.strip(s);
   }
   /** Undo one change, and settle as undone any row it took with it; throws UndoConflict (nothing touched) when the item changed since. */
   async undo(id: string): Promise<Change> {
@@ -135,16 +134,12 @@ export class ChangeLog {
     if (!s) throw new Error("change not found");
     if (!s.undoable || s.undone) return this.strip(s);
     const title = s.items[0]?.title ?? "the item";
-    const pending = s.ops.filter((op) => !this.alreadyGone(op));
-    for (const op of pending) if (!this.verify(op)) throw new UndoConflict(title);
-    for (const op of [...pending].reverse()) await this.revert(op);
+    for (const op of s.ops) if (!this.verify(op)) throw new UndoConflict(title);
+    for (const op of [...s.ops].reverse()) await this.revert(op);
     const fresh = this.load(); // a change recorded while we were reverting must not be lost
     const mine = fresh.find((c) => c.id === id)!;
     mine.undone = true;
-    // A row whose every op is a link to an item this undo removed (the links of a new task) went with it.
-    const removed = new Set(s.ops.flatMap((op) => (op.op === "created" ? op.docs.map((x) => x.id) : [])));
-    const tookWith = (op: Op) => op.op === "edge" && (removed.has(op.src) || removed.has(op.dst)) && this.alreadyGone(op);
-    if (removed.size) for (const c of fresh) if (c.undoable && !c.undone && c.ops.every(tookWith)) c.undone = true;
+    for (const c of fresh) if (c.parentChangeId === id && c.undoable && !c.undone) c.undone = true;
     this.save(fresh);
     return this.strip(mine);
   }
@@ -162,12 +157,8 @@ export class ChangeLog {
     return { changes: this.list() };
   }
   private strip(s: Stored): Change {
-    const { ops: _ops, ...c } = s;
+    const { ops: _ops, parentChangeId: _parentChangeId, ...c } = s;
     return c;
-  }
-  /** An edge whose source or target was deleted (by undoing the change that created it) is already undone. */
-  private alreadyGone(op: Op): boolean {
-    return op.op === "edge" && !this.verify(op) && (!readDocFile(this.dataDir, op.src) || !readDocFile(this.dataDir, op.dst));
   }
   private verify(op: Op): boolean {
     const d = this.dataDir;

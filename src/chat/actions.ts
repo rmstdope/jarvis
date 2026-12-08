@@ -56,8 +56,8 @@ export interface ActionContext {
   /** The id of the initiative an initiative-scoped chat is about: a create named like it changes it instead (jv-2uf). */
   about?: string;
 }
-/** What a tool did; `also` holds further rows the same call made (the links of a new task), each undone on its own. */
-interface Done { kind: ChangeKind; items: ChangeItem[]; ops: Op[]; detail?: Change["detail"]; draft?: Change["draft"]; undoable?: boolean; also?: Done[] }
+/** What a tool did; `also` holds further rows the same call made, each undone on its own. */
+interface Done { kind: ChangeKind; items: ChangeItem[]; ops: Op[]; detail?: Change["detail"]; draft?: Change["draft"]; undoable?: boolean; also?: Done[]; alsoDependOnParent?: boolean }
 const str = (a: Record<string, unknown>, k: string): string | undefined => (typeof a[k] === "string" && (a[k] as string).trim() ? (a[k] as string).trim() : undefined);
 const need = (a: Record<string, unknown>, k: string): string => str(a, k) ?? (() => { throw new Error(`${k} is required`); })();
 const ids = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
@@ -202,7 +202,7 @@ async function perform(tool: string, a: Record<string, unknown>, ctx: ActionCont
       const also: Done[] = readSidecar(d, value.id)
         .filter((l): l is EdgeLine => l.kind === "edge" && l.created_by === "manual" && links.includes(l.dst))
         .map((l) => ({ kind: "link", items: [task, item(d, l.dst)], detail: { relation: l.relation }, ops: [{ op: "edge", src: value.id, dst: l.dst, relation: l.relation }] }));
-      return { kind: "task.create", items: [task], ops: docOp(d, value.id), also };
+      return { kind: "task.create", items: [task], ops: docOp(d, value.id), also, alsoDependOnParent: true };
     }
     case "jarvis_update_task":
     case "jarvis_set_task_status":
@@ -307,9 +307,9 @@ export async function runTool(log: ChangeLog, turn: string, tool: string, args: 
   if (!(tool in VERBS)) throw new Error(`unknown tool ${tool}`);
   try {
     const done = await perform(tool, args, { ...ctx, tool });
-    const rec = (x: Done): Change => log.record({ turn, kind: x.kind, ok: true, items: x.items, detail: x.detail, draft: x.draft, undoable: x.undoable }, x.ops);
+    const rec = (x: Done, parentChangeId?: string): Change => log.record({ turn, kind: x.kind, ok: true, items: x.items, detail: x.detail, draft: x.draft, undoable: x.undoable }, x.ops, parentChangeId);
     const change = rec(done);
-    const more = (done.also ?? []).map(rec);
+    const more = (done.also ?? []).map((x) => rec(x, done.alsoDependOnParent ? change.id : undefined));
     const said = (x: Done) => x.items.map((i) => `${i.title} [${i.id}]`).join(" → ");
     return { change, more, text: `Done: ${[done, ...(done.also ?? [])].map(said).join("; ")}` };
   } catch (e) {
