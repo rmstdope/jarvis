@@ -64,7 +64,8 @@ describe("models.toml", () => {
     expect(cfg.models[3].extraBody).toEqual({ chat_template_kwargs: { enable_thinking: false } });
     expect(() => parseModelsToml('[[model]]\nprovider="copilot"\nid="x"\nreasoningEffort="bogus"\n')).toThrow(/reasoningEffort/);
     const again = parseModelsToml(serializeModelsToml(cfg));
-    expect(again).toEqual(cfg);
+    expect(again).toMatchObject({ preference: cfg.preference, models: cfg.models });
+    expect(again.ignored).toEqual([]);
     expect(parseModelsToml("").preference).toEqual(["local", "openai-compat", "copilot"]);
   });
   test("detection synthesizes a config", async () => {

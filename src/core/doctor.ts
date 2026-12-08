@@ -9,7 +9,7 @@ import { CHAT_PROBE_TIMEOUT_MS, DEFAULT_PORT, EMBEDDING_DIMS, OMLX_URL, OLLAMA_E
 import { ensureCustomSqlite } from "./db.ts";
 import { getEmbedder } from "./embed.ts";
 import { hasRemote, isWorkTree } from "./git.ts";
-import { ignoredModelsEntries, missingModelsFileFix, ModelsConfigError, modelsPath, modelsTomlError, namedModelsFileMissing } from "../providers/models.ts";
+import { missingModelsFileFix, ModelsConfigError, ModelsTomlSyntaxError, modelsPath, namedModelsFileMissing, parseModelsToml } from "../providers/models.ts";
 import { getRouter } from "../providers/index.ts";
 import { COPILOT_CLI_DEFAULT, readCopilotModelCatalog } from "../providers/copilot.ts";
 import { unresolvedKinds, type RouterEntry } from "../providers/router.ts";
@@ -162,27 +162,33 @@ export async function doctor(opts: DoctorOpts = {}): Promise<DoctorReport> {
 
   const mp = modelsPath();
   const modelsText = existsSync(mp) ? readFileSync(mp, "utf8") : null;
-  const tomlError = modelsText === null ? null : modelsTomlError(modelsText);
-  const ignored = modelsText === null ? [] : ignoredModelsEntries(modelsText);
+  let parsedModels: ReturnType<typeof parseModelsToml> | null = null;
+  let tomlError: string | null = null;
+  let modelValueError: string | null = null;
+  if (modelsText !== null) {
+    try {
+      parsedModels = parseModelsToml(modelsText);
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      if (e instanceof ModelsTomlSyntaxError) tomlError = message;
+      else modelValueError = message;
+    }
+  }
   // A router that cannot load models.toml is reported in models-config, not a reason to stop the report.
   let routerError: string | null = null;
   const router = await getRouter().catch((e: unknown) => {
     routerError = e instanceof ModelsConfigError ? e.reason : e instanceof Error ? e.message : String(e);
     return null;
   });
-  checks.push(
-    namedModelsFileMissing()
-      ? warn("models-config", `${mp} does not exist, and JARVIS_MODELS names it; model steps are skipped`, missingModelsFileFix())
-      : modelsText === null
-      ? warn("models-config", `${mp} missing; models are detected live`, "jarvis config preset <name>   or   jarvis config redetect --write")
-      : tomlError
-        ? warn("models-config", `${mp} is not valid TOML: ${tomlError}`, `fix the TOML in ${mp}, and spell each table [[model]]   or   jarvis config preset <name>`)
-        : routerError !== null
-          ? warn("models-config", `${mp}: ${routerError}`, `fix that entry in ${mp}   or   jarvis config preset <name>`)
-          : ignored.length
-            ? warn("models-config", `${mp}: ignored ${ignored.join(", ")}`, `spell each table [[model]] and give it a provider and id, with provider local, copilot or openai-compat, in ${mp}   or   jarvis config preset <name>`)
-            : ok("models-config", false, mp),
-  );
+  let modelsConfigCheck: Check;
+  if (namedModelsFileMissing()) modelsConfigCheck = warn("models-config", `${mp} does not exist, and JARVIS_MODELS names it; model steps are skipped`, missingModelsFileFix());
+  else if (modelsText === null) modelsConfigCheck = warn("models-config", `${mp} missing; models are detected live`, "jarvis config preset <name>   or   jarvis config redetect --write");
+  else if (tomlError !== null) modelsConfigCheck = warn("models-config", `${mp} is not valid TOML: ${tomlError}`, `fix the TOML in ${mp}, and spell each table [[model]]   or   jarvis config preset <name>`);
+  else if (routerError !== null || modelValueError !== null) modelsConfigCheck = warn("models-config", `${mp}: ${routerError ?? modelValueError}`, `fix that entry in ${mp}   or   jarvis config preset <name>`);
+  else if (parsedModels?.ignored.length) {
+    modelsConfigCheck = warn("models-config", `${mp}: ignored ${parsedModels.ignored.join(", ")}`, `spell each table [[model]] and give it a provider and id, with provider local, copilot or openai-compat, in ${mp}   or   jarvis config preset <name>`);
+  } else modelsConfigCheck = ok("models-config", false, mp);
+  checks.push(modelsConfigCheck);
   if (routerError !== null) {
     // The router could not load models.toml; say what that leaves unchecked rather than dropping the lines.
     for (const name of ["models-available", "models-tasks"]) checks.push(warn(name, "skipped: models.toml could not be loaded", `fix ${mp} as the models-config line says`));
