@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { handle } from "../src/server.ts";
 import { addInitiative } from "../src/core/initiatives.ts";
 import { addTask, setTaskStatus } from "../src/core/tasks.ts";
@@ -62,6 +64,8 @@ describe("initiative routes", () => {
     const a = await addInitiative(t.dir, { title: "Ledger", goal: "all on the new ledger", author: "anna" });
     await addTask(t.dir, { title: "Dry-run ledger invoices", initiative: a.id });
     const m = await ingest(t.dir, { source: "meeting", title: "Finance weekly", body: "ledger cutover date billing", author: "me" });
+    mkdirSync(join(t.dir, "config"), { recursive: true });
+    writeFileSync(join(t.dir, "config", "team.toml"), "[privacy]\ntranscripts_to_cloud = true\n");
     expect(await (await call("GET", `/api/initiative/${a.id}/suggest`)).json()).toEqual({ model: false, suggestions: [] });
     const router = fakeRouter(() => JSON.stringify({ results: [{ id: m.id, keep: true, reason: "mentions the cut-over date" }] }));
     const s = await (await call("GET", `/api/initiative/${a.id}/suggest`, undefined, router)).json();
