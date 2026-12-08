@@ -26,8 +26,14 @@ export interface Strip {
 }
 
 function capacity(count: number, fits: (count: number) => boolean): number {
-  while (count > 1 && !fits(count)) count--;
-  return count;
+  if (count <= 1 || fits(count)) return count;
+  let low = 1, high = count - 1;
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    if (fits(mid)) low = mid;
+    else high = mid - 1;
+  }
+  return low;
 }
 
 /** Build the strip. It draws nothing until `draw` is called. */

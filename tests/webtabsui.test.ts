@@ -70,6 +70,21 @@ describe("strip fitting", () => {
     strip.refit();
     expect(tabs()).toEqual(["Chat", "A", "B", "C"]);
   });
+  test("finds the fit with bounded measurements when many tabs overflow", () => {
+    env = installWebEnv();
+    const strip = createStrip({ show: () => {}, close: () => {} });
+    document.body.append(strip.el);
+    let measurements = 0;
+    Object.defineProperty(strip.el, "clientWidth", { configurable: true, get: () => 400 });
+    Object.defineProperty(strip.el, "scrollWidth", { configurable: true, get: () => {
+      measurements++;
+      return 100 + strip.el.querySelectorAll(".jv-tab:not([data-key=chat])").length * 100;
+    } });
+    const many: Tab[] = Array.from({ length: 100 }, (_, i) => ({ type: "item", id: String(i), key: String(i), title: String(i), kind: "Note", dot: false }));
+    strip.draw(many, "99");
+    expect(tabs()).toEqual(["Chat", "0", "1", "99"]);
+    expect(measurements).toBeLessThanOrEqual(8);
+  });
 });
 
 describe("the strip", () => {
