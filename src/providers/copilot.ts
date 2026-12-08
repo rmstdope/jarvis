@@ -43,6 +43,38 @@ function copilotErrorCode(exit: number, output: string): ProviderErrorCode {
   return "provider-error";
 }
 
+function copilotSharedArgs(modelId: string, reasoningEffort?: string): string[] {
+  return [
+    ...(modelId === COPILOT_CLI_DEFAULT ? [] : ["--model", modelId]),
+    "--disable-builtin-mcps",
+    "--no-custom-instructions",
+    ...(reasoningEffort ? ["--reasoning-effort", reasoningEffort] : []),
+  ];
+}
+
+/** Build the Copilot CLI arguments for a headless, one-shot completion. */
+export function copilotOneShotArgs(modelId: string, prompt: string, reasoningEffort?: string): string[] {
+  return [
+    "copilot",
+    "-p", prompt,
+    ...copilotSharedArgs(modelId, reasoningEffort),
+    "--silent",
+    "--output-format", "json",
+    "--no-color",
+  ];
+}
+
+/** Build the Copilot CLI arguments for an ACP session. */
+export function copilotAcpArgs(modelId: string): string[] {
+  return [
+    "copilot",
+    "--acp",
+    ...copilotSharedArgs(modelId),
+    "--available-tools=",
+    "--no-auto-update",
+  ];
+}
+
 /** Headless GitHub Copilot CLI. Availability is PATH-only. Never --allow-all-tools. */
 export function copilotProvider(spawn: Spawn = defaultSpawn, which: (b: string) => string | null = (b) => Bun.which(b)): Provider {
   return {
@@ -51,8 +83,7 @@ export function copilotProvider(spawn: Spawn = defaultSpawn, which: (b: string) 
       return which("copilot") !== null;
     },
     async complete(modelId, prompt, opts: CompleteOpts = {}) {
-      const args = ["copilot", "-p", prompt, ...(modelId === COPILOT_CLI_DEFAULT ? [] : ["--model", modelId]), "--silent", "--output-format", "json", "--no-color", "--disable-builtin-mcps", "--no-custom-instructions"];
-      if (opts.reasoningEffort) args.push("--reasoning-effort", opts.reasoningEffort);
+      const args = copilotOneShotArgs(modelId, prompt, opts.reasoningEffort);
       let r: { code: number; stdout: string; stderr: string };
       try {
         r = await spawn(args, LLM_TIMEOUT_MS);

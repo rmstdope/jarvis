@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { openaiCompatProvider } from "../src/providers/openaiCompat.ts";
 import { localProvider, ollamaModels, resetOllamaCache } from "../src/providers/local.ts";
-import { copilotProvider } from "../src/providers/copilot.ts";
+import { COPILOT_CLI_DEFAULT, copilotAcpArgs, copilotOneShotArgs, copilotProvider } from "../src/providers/copilot.ts";
 import { TruncationError } from "../src/providers/types.ts";
 import { ollamaEmbedder, omlxEmbedder, embedPending, EmbeddingUnavailableError, setEmbedderForTests } from "../src/core/embed.ts";
 import { withDb, withDbAsync } from "../src/core/db.ts";
@@ -128,6 +128,29 @@ describe("local (Ollama) provider", () => {
 });
 
 describe("copilot provider", () => {
+  test("one-shot and ACP share default, model, reasoning-effort and hardening arguments", () => {
+    const defaults = [
+      copilotOneShotArgs(COPILOT_CLI_DEFAULT, "hello"),
+      copilotAcpArgs(COPILOT_CLI_DEFAULT),
+    ];
+    for (const args of defaults) {
+      expect(args).not.toContain("--model");
+      expect(args).not.toContain("--reasoning-effort");
+      expect(args).toContain("--disable-builtin-mcps");
+      expect(args).toContain("--no-custom-instructions");
+    }
+
+    const configured = [
+      copilotOneShotArgs("gpt-4.1", "hello", "high"),
+      copilotAcpArgs("gpt-4.1"),
+    ];
+    for (const args of configured) expect(args.slice(args.indexOf("--model"), args.indexOf("--model") + 2)).toEqual(["--model", "gpt-4.1"]);
+    expect(configured[0].slice(configured[0].indexOf("--reasoning-effort"), configured[0].indexOf("--reasoning-effort") + 2)).toEqual(["--reasoning-effort", "high"]);
+    expect(configured[1]).not.toContain("--reasoning-effort");
+    expect(defaults[0]).toContain("-p");
+    expect(defaults[1]).toContain("--acp");
+  });
+
   test("non-zero exit surfaces stderr; PATH-only availability", async () => {
     const p = copilotProvider(async () => ({ code: 2, stdout: "", stderr: "not logged in" }), () => null);
     expect(await p.available("x")).toBe(false);

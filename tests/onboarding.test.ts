@@ -11,7 +11,7 @@ import { setEmbedderForTests } from "../src/core/embed.ts";
 import { ChatHttpError } from "../src/providers/openaiCompat.ts";
 import { EMBEDDING_DIMS, OMLX_EMBED_MODEL, OMLX_URL, OLLAMA_EMBED_MODEL } from "../src/core/constants.ts";
 import { init } from "../src/core/init.ts";
-import { loadConfig, resetConfigCache } from "../src/core/config.ts";
+import { loadConfig, resetConfigCache, saveConfig } from "../src/core/config.ts";
 import { ingest } from "../src/core/ingest.ts";
 import type { SlidecraftStatus } from "../src/core/presentations.ts";
 import { stepFailure } from "../src/core/sync.ts";
@@ -356,6 +356,15 @@ describe("doctor: a Copilot model id the account refuses (jv-5el)", () => {
     // Only refused ids: no line that says a model is reachable or that every task resolves.
     expect(r.checks.find((x) => x.name === "models-available")).toBeUndefined();
     expect(r.checks.find((x) => x.name === "models-tasks")).toBeUndefined();
+  });
+
+  test("a chatModel missing from the Copilot catalog fails even with no Copilot models.toml entries", async () => {
+    saveConfig({ chatModel: "gpt-4.1" });
+    setRouterForTests(await copilotRouter([]));
+    const r = await doctor({ coreOnly: true, which: (b) => `/bin/${b}`, copilotCatalog: async () => ["gpt-5-mini"] });
+    const c = r.checks.find((x) => x.name === "copilot-model");
+    expect(c).toMatchObject({ status: "fail", detail: 'the Copilot CLI does not offer model "gpt-4.1"' });
+    expect(c!.fix).toBe("jarvis config set-chat-model default");
   });
 
   test("beside an offered id, only the refused one is failed and the offered one is listed", async () => {
