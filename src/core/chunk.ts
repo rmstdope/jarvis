@@ -8,11 +8,6 @@ export interface Chunk {
   text: string;
 }
 
-const WORD_BUDGET = 534; // 400 tokens at 0.75 tokens/word
-const OVERLAP = 67; // 50 tokens
-void CHUNK_TARGET_WORDS;
-void CHUNK_OVERLAP_WORDS;
-
 function words(s: string): string[] {
   return s.split(/\s+/).filter(Boolean);
 }
@@ -27,10 +22,10 @@ function lastWords(s: string, n: number): string {
 function splitSentences(p: string): string[] {
   const m = p.match(/[^.!?]+[.!?]+\s*/g);
   if (m && m.length > 0 && m.join("").trim().length >= p.trim().length * 0.9) return m.map((s) => s.trim()).filter(Boolean);
-  // fallback: 534-word windows
+  // fallback: configured word windows
   const w = words(p);
   const out: string[] = [];
-  for (let i = 0; i < w.length; i += WORD_BUDGET) out.push(w.slice(i, i + WORD_BUDGET).join(" "));
+  for (let i = 0; i < w.length; i += CHUNK_TARGET_WORDS) out.push(w.slice(i, i + CHUNK_TARGET_WORDS).join(" "));
   return out;
 }
 
@@ -46,22 +41,22 @@ export function chunkText(body: string): string[] {
     if (current.length === 0) return;
     const text = current.join("\n\n");
     chunks.push(text);
-    carry = lastWords(text, OVERLAP);
+    carry = lastWords(text, CHUNK_OVERLAP_WORDS);
     current = carry ? [carry] : [];
     currentWords = carry ? wordCount(carry) : 0;
   };
 
   const push = (piece: string) => {
     const wc = wordCount(piece);
-    if (currentWords + wc > WORD_BUDGET && current.length > 0 && !(current.length === 1 && current[0] === carry && currentWords + wc <= WORD_BUDGET)) {
+    if (currentWords + wc > CHUNK_TARGET_WORDS && current.length > 0 && !(current.length === 1 && current[0] === carry && currentWords + wc <= CHUNK_TARGET_WORDS)) {
       flush();
     }
-    if (wc > WORD_BUDGET) {
+    if (wc > CHUNK_TARGET_WORDS) {
       // paragraph over budget: flush what we have, then pack sentences
       if (current.length > 0 && !(current.length === 1 && current[0] === carry)) flush();
       for (const s of splitSentences(piece)) {
         const swc = wordCount(s);
-        if (currentWords + swc > WORD_BUDGET && current.length > 0) flush();
+        if (currentWords + swc > CHUNK_TARGET_WORDS && current.length > 0) flush();
         current.push(s);
         currentWords += swc;
       }

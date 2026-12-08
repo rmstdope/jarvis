@@ -5,7 +5,7 @@ import { posix } from "node:path";
 import { Database } from "bun:sqlite";
 import * as sqliteVec from "sqlite-vec";
 import { configIsMalformed, configPath, loadConfig, resolveDataDir } from "./config.ts";
-import { CHAT_PROBE_TIMEOUT_MS, EMBEDDING_DIMS, PROBE_TIMEOUT_MS } from "./constants.ts";
+import { CHAT_PROBE_TIMEOUT_MS, DEFAULT_PORT, EMBEDDING_DIMS, OMLX_URL, OLLAMA_EMBED_MODEL, PROBE_TIMEOUT_MS } from "./constants.ts";
 import { ensureCustomSqlite } from "./db.ts";
 import { getEmbedder } from "./embed.ts";
 import { hasRemote, isWorkTree } from "./git.ts";
@@ -132,12 +132,12 @@ export async function doctor(opts: DoctorOpts = {}): Promise<DoctorReport> {
     checks.push(ok("embedding-server", true, `${embedder.name} reachable`));
     try {
       const dims = opts.embedProbe ? await opts.embedProbe() : (await embedder.embed(["doctor probe"]))[0].length;
-      checks.push(dims === EMBEDDING_DIMS ? ok("embed-model", true, `${embedder.model} → ${dims} dims`) : bad("embed-model", true, `got ${dims} dims, expected ${EMBEDDING_DIMS}`, "the embedding contract is 512 dims after truncation; check the embedder implementation"));
+      checks.push(dims === EMBEDDING_DIMS ? ok("embed-model", true, `${embedder.model} → ${dims} dims`) : bad("embed-model", true, `got ${dims} dims, expected ${EMBEDDING_DIMS}`, `the embedding contract is ${EMBEDDING_DIMS} dims after truncation; check the embedder implementation`));
     } catch (e) {
       checks.push(bad("embed-model", true, (e as Error).message, embedder.name === "ollama" ? `ollama pull ${embedder.model}` : `load ${embedder.model} in oMLX`));
     }
   } else {
-    checks.push(bad("embedding-server", true, `${embedder.name} unreachable`, embedder.name === "ollama" ? "install Ollama (https://ollama.com), run `ollama serve`, then `ollama pull qwen3-embedding:0.6b`" : "start oMLX on http://127.0.0.1:8000 or set JARVIS_OMLX_URL"));
+    checks.push(bad("embedding-server", true, `${embedder.name} unreachable`, embedder.name === "ollama" ? `install Ollama (https://ollama.com), run \`ollama serve\`, then \`ollama pull ${OLLAMA_EMBED_MODEL}\`` : `start oMLX on ${OMLX_URL} or set JARVIS_OMLX_URL`));
     checks.push({ name: "embed-model", required: true, status: "skip", detail: "skipped: embedding server unreachable" });
   }
 
@@ -221,7 +221,7 @@ export async function doctor(opts: DoctorOpts = {}): Promise<DoctorReport> {
   }
 
   if (!opts.coreOnly) {
-    const port = opts.port ?? loadConfig().port ?? 7281;
+    const port = opts.port ?? loadConfig().port ?? DEFAULT_PORT;
     try {
       const s = Bun.serve({ hostname: "127.0.0.1", port, fetch: () => new Response("") });
       s.stop(true);

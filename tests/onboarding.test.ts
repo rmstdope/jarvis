@@ -7,6 +7,8 @@ import { createRouter, defaultProviderFactory } from "../src/providers/router.ts
 import { setRouterForTests } from "../src/providers/index.ts";
 import { parseCopilotModelCatalog, readCopilotModelCatalog } from "../src/providers/copilot.ts";
 import { doctor, checkSqliteVec, checkJarvisCommand, formatDoctor } from "../src/core/doctor.ts";
+import { setEmbedderForTests } from "../src/core/embed.ts";
+import { EMBEDDING_DIMS, OMLX_EMBED_MODEL, OMLX_URL, OLLAMA_EMBED_MODEL } from "../src/core/constants.ts";
 import { init } from "../src/core/init.ts";
 import { loadConfig, resetConfigCache } from "../src/core/config.ts";
 import { ingest } from "../src/core/ingest.ts";
@@ -71,7 +73,7 @@ describe("doctor", () => {
     expect(byName["user-config"]).toMatchObject({ status: "fail", fix: "jarvis init" });
     expect(byName["data-dir"].status).toBe("fail");
     expect(byName["embedding-server"].status).toBe("ok");
-    expect(byName["embed-model"].detail).toContain("512");
+    expect(byName["embed-model"].detail).toContain(String(EMBEDDING_DIMS));
     expect(r0.summary.healthy).toBe(false);
     expect(formatDoctor(r0)).toContain("fix: jarvis init");
     // malformed config
@@ -99,6 +101,20 @@ describe("doctor", () => {
     expect(n2["yt-dlp"].status).toBe("warn");
     expect(n2.whisper.status).toBe("warn");
     expect(r2.summary.healthy).toBe(true);
+  });
+  test("embedding guidance uses pinned dimensions, models, and server URL", async () => {
+    setEmbedderForTests({ name: "omlx", model: OMLX_EMBED_MODEL, available: async () => false, embed: async () => [] });
+    const omlx = (await doctor({ coreOnly: true })).checks.find((c) => c.name === "embedding-server")!;
+    expect(omlx.fix).toBe(`start oMLX on ${OMLX_URL} or set JARVIS_OMLX_URL`);
+
+    setEmbedderForTests({ name: "ollama", model: OLLAMA_EMBED_MODEL, available: async () => false, embed: async () => [] });
+    const ollama = (await doctor({ coreOnly: true })).checks.find((c) => c.name === "embedding-server")!;
+    expect(ollama.fix).toContain(`ollama pull ${OLLAMA_EMBED_MODEL}`);
+
+    setEmbedderForTests({ name: "omlx", model: OMLX_EMBED_MODEL, available: async () => true, embed: async () => [] });
+    const mismatch = (await doctor({ coreOnly: true, embedProbe: async () => EMBEDDING_DIMS + 1 })).checks.find((c) => c.name === "embed-model")!;
+    expect(mismatch.detail).toContain(`expected ${EMBEDDING_DIMS}`);
+    expect(mismatch.fix).toBe(`the embedding contract is ${EMBEDDING_DIMS} dims after truncation; check the embedder implementation`);
   });
   test("models-config warns about a [[models]] table and an unknown provider the parser ignores", async () => {
     const mp = join(home, "models.toml");
