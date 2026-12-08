@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { installWebEnv, type WebEnv } from "./webEnv.ts";
 import { mountApp } from "../web/src/main.ts";
+import { createStrip } from "../web/src/strip.ts";
+import type { Tab } from "../web/src/tabs.ts";
 
 let env: WebEnv;
 const q = (sel: string) => document.querySelector(sel) as HTMLElement;
@@ -28,6 +30,62 @@ afterEach(() => env.restore());
 const go = async (hash: string) => { location.hash = hash; await env.tick(40); };
 const key = (k: string, mods: Record<string, boolean> = {}, target: Element | Document = document) => target.dispatchEvent(new env.win.KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...mods }) as unknown as Event);
 const tabs = () => qa(".jv-tabstrip .jv-tab").map((t) => t.querySelector(".jv-tab-t")!.textContent);
+/** Model the layout that happy-dom cannot compute. */
+const fakeLayout = (strip: HTMLElement, width: () => number) => {
+  Object.defineProperty(strip, "clientWidth", { configurable: true, get: width });
+  Object.defineProperty(strip, "scrollWidth", { configurable: true, get: () => {
+    const docs = strip.querySelectorAll(".jv-tab:not([data-key=chat])").length;
+    const more = strip.querySelector(".jv-more") ? 1 : 0;
+    return Math.max(width(), 24 + 54 + docs * 96 + 2 * (docs + more) + more * 95);
+  } });
+};
+
+describe("strip fitting", () => {
+  const docs: Tab[] = ["A", "B", "C"].map((id) => ({ type: "item", id, key: id, title: id, kind: "Note", dot: false }));
+  test("accepts a capacity function when creating the strip", () => {
+    env = installWebEnv();
+    const strip = createStrip({ show: () => {}, close: () => {}, capacity: () => 1 });
+    document.body.append(strip.el);
+    strip.draw(docs, "C");
+    expect(tabs()).toEqual(["Chat", "C"]);
+    expect(q(".jv-more-btn").textContent).toBe("⌄ 2 more");
+  });
+  test("fits all the tabs when layout permits, then refits when it narrows", () => {
+    env = installWebEnv();
+    const strip = createStrip({ show: () => {}, close: () => {} });
+    document.body.append(strip.el);
+    let width = 400;
+    Object.defineProperty(strip.el, "clientWidth", { configurable: true, get: () => width });
+    Object.defineProperty(strip.el, "scrollWidth", { configurable: true, get: () => {
+      const count = strip.el.querySelectorAll(".jv-tab:not([data-key=chat])").length;
+      return 40 + count * 90 + (strip.el.querySelector(".jv-more") ? 50 : 0);
+    } });
+    strip.draw(docs, "C");
+    expect(tabs()).toEqual(["Chat", "A", "B", "C"]);
+    width = 280;
+    strip.refit();
+    expect(tabs()).toEqual(["Chat", "A", "C"]);
+    expect(q(".jv-more-btn").textContent).toBe("⌄ 1 more");
+    width = 400;
+    strip.refit();
+    expect(tabs()).toEqual(["Chat", "A", "B", "C"]);
+  });
+  test("finds the fit with bounded measurements when many tabs overflow", () => {
+    env = installWebEnv();
+    const strip = createStrip({ show: () => {}, close: () => {} });
+    document.body.append(strip.el);
+    let measurements = 0;
+    Object.defineProperty(strip.el, "clientWidth", { configurable: true, get: () => 400 });
+    Object.defineProperty(strip.el, "scrollWidth", { configurable: true, get: () => {
+      measurements++;
+      return 100 + strip.el.querySelectorAll(".jv-tab:not([data-key=chat])").length * 100;
+    } });
+    const many: Tab[] = Array.from({ length: 100 }, (_, i) => ({ type: "item", id: String(i), key: String(i), title: String(i), kind: "Note", dot: false }));
+    strip.draw(many, "99");
+    expect(tabs()).toEqual(["Chat", "0", "1", "99"]);
+    expect(measurements).toBeLessThanOrEqual(8);
+  });
+});
 
 describe("the strip", () => {
   test("with only the chat there is no strip; the first document brings it, closing the last takes it away", async () => {
@@ -230,7 +288,7 @@ describe("keyboard", () => {
 describe("many tabs", () => {
   test("tabs beyond what fits move into '⌄ n more', each with ✕ and choosing one shows it", async () => {
     await boot();
-    (window as unknown as { __JV_TAB_CAPACITY__?: number }).__JV_TAB_CAPACITY__ = 1;
+    fakeLayout(q(".jv-tabstrip"), () => 260);
     for (const id of ["A", "B", "C"]) await go(`#/item/${id}`);
     expect(tabs()).toEqual(["Chat", "Charlie"]);
     const more = q(".jv-more-btn");
@@ -248,23 +306,13 @@ describe("many tabs", () => {
 });
 
 describe("many tabs keep Chat whole (jv-4mc)", () => {
-  /** A layout model of the strip, since happy-dom lays nothing out: 24 px padding, Chat at its natural 54 px,
-   *  every document tab at its 96 px floor, 2 px gaps, and '⌄ n more' at 95 px. */
-  const fakeLayout = (strip: HTMLElement, width: number) => {
-    Object.defineProperty(strip, "clientWidth", { configurable: true, get: () => width });
-    Object.defineProperty(strip, "scrollWidth", { configurable: true, get: () => {
-      const docs = strip.querySelectorAll(".jv-tab:not([data-key=chat])").length;
-      const more = strip.querySelector(".jv-more") ? 1 : 0;
-      return Math.max(width, 24 + 54 + docs * 96 + 2 * (docs + more) + more * 95);
-    } });
-  };
   for (const [width, shown] of [[640, 4], [1250, 10]] as const) {
     test(`with 12 documents open in a ${width} px strip, ${shown} fit beside a whole Chat tab and the active one is among them`, async () => {
       await boot();
       const ids = "DEFGHIJKLMNO".split("");
       for (const id of ids) env.routes.set(`GET /api/item/${id}`, () => ({ json: { item: item(id, `Doc ${id}`), edges: [] } }));
       const strip = q(".jv-tabstrip");
-      fakeLayout(strip, width);
+      fakeLayout(strip, () => width);
       for (const id of ids) await go(`#/item/${id}`);
       expect(tabs().length).toBe(1 + shown);
       expect(q(".jv-more-btn").textContent).toBe(`⌄ ${12 - shown} more`);
@@ -280,7 +328,7 @@ describe("many tabs keep Chat whole (jv-4mc)", () => {
     await go("#/item/A");
     const chat = env.win.getComputedStyle(q(".jv-tab[data-key=chat]") as never);
     expect(chat.flexShrink).toBe("0");
-    (window as unknown as { __JV_TAB_CAPACITY__?: number }).__JV_TAB_CAPACITY__ = 0;
+    fakeLayout(q(".jv-tabstrip"), () => 260);
     await go("#/item/B");
     expect(env.win.getComputedStyle(q(".jv-more") as never).flexShrink).toBe("0");
   });
@@ -321,7 +369,7 @@ describe("leaving phone width", () => {
     await boot({ width: 400 });
     for (const id of ["A", "B", "C"]) await go(`#/item/${id}`);
     // happy-dom has no layout: the strip measures 300 px, and 0 while the phone hides it (display:none).
-    Object.defineProperty(q(".jv-tabstrip"), "clientWidth", { configurable: true, get: () => (q(".jv-tabstrip").closest(".jv-phone") ? 0 : 300) });
+    fakeLayout(q(".jv-tabstrip"), () => (q(".jv-tabstrip").closest(".jv-phone") ? 0 : 300));
     // A real browser runs the resize steps before it reports media query changes.
     window.dispatchEvent(new env.win.Event("resize") as unknown as Event);
     env.setWidth(900);
@@ -332,7 +380,7 @@ describe("leaving phone width", () => {
   test("folding the sidebar re-fits the strip with no resize at all", async () => {
     await boot();
     for (const id of ["A", "B", "C"]) await go(`#/item/${id}`);
-    Object.defineProperty(q(".jv-tabstrip"), "clientWidth", { configurable: true, get: () => (q(".jv-tabstrip").closest(".jv-folded") ? 400 : 300) });
+    fakeLayout(q(".jv-tabstrip"), () => (q(".jv-tabstrip").closest(".jv-folded") ? 371 : 300));
     key("S", { ctrlKey: true, shiftKey: true });
     await env.tick(20);
     expect(q(".jv-more-btn")?.textContent).toBe("⌄ 1 more");
