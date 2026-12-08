@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createRouter } from "../src/providers/router.ts";
 import { parseModelsToml, serializeModelsToml, detectModels } from "../src/providers/models.ts";
+import { OPENAI_DEFAULTS } from "../src/providers/openaiCompat.ts";
 import { parseJsonObject, TruncationError, type Provider } from "../src/providers/types.ts";
 import { parseCopilotOutput, copilotProvider, type Spawn } from "../src/providers/copilot.ts";
 import { listPresets, readPreset } from "../src/core/presets.ts";
@@ -68,7 +69,7 @@ describe("models.toml", () => {
   });
   test("detection synthesizes a config", async () => {
     const cfg = await detectModels({ ollama: async () => ["qwen3-embedding:0.6b", "gemma4:26b", "qwen3:14b", "llama3:8b"], omlxModels: async () => ["Qwen3-30B"], copilotOnPath: () => true, openaiKey: () => true });
-    expect(cfg.models.map((m) => `${m.provider}:${m.id}:${m.quality}`)).toEqual(["local:gemma4:26b:high", "local:qwen3:14b:high", "local:llama3:8b:standard", "openai-compat:Qwen3-30B:high", "copilot:default:high", "openai-compat:gpt-4o:high"]);
+    expect(cfg.models.map((m) => `${m.provider}:${m.id}:${m.quality}`)).toEqual(["local:gemma4:26b:high", "local:qwen3:14b:high", "local:llama3:8b:standard", "openai-compat:Qwen3-30B:high", "copilot:default:high", `openai-compat:${OPENAI_DEFAULTS.model}:high`]);
     expect(cfg.models[5]).toMatchObject({ baseUrl: "https://api.openai.com/v1", apiKeyEnv: "OPENAI_API_KEY" });
     expect(cfg.models[0].bestFor).toEqual(["cleanup"]);
     expect(cfg.models[4].reasoningEffort).toBeUndefined();

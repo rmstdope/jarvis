@@ -17,7 +17,7 @@ export const DEFAULT_PREFERENCE: ProviderName[] = ["local", "openai-compat", "co
  */
 export const COPILOT_DEFAULT_MODEL = (): string => process.env.JARVIS_COPILOT_MODEL || COPILOT_CLI_DEFAULT;
 /** Model id used when OPENAI_API_KEY is detected; override with JARVIS_OPENAI_MODEL. */
-export const OPENAI_DEFAULT_MODEL = () => process.env.JARVIS_OPENAI_MODEL ?? "gpt-4o";
+export const OPENAI_DEFAULT_MODEL = (): string => process.env.JARVIS_OPENAI_MODEL ?? OPENAI_DEFAULTS.model;
 
 export interface ModelEntry {
   provider: ProviderName;

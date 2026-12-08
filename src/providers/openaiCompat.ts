@@ -33,7 +33,7 @@ export class ChatHttpError extends Error {
 }
 
 /** Any OpenAI-compatible chat-completions server: OpenAI itself, oMLX, vLLM, LM Studio, a gateway. */
-export const OPENAI_DEFAULTS = { baseUrl: "https://api.openai.com/v1", apiKeyEnv: "OPENAI_API_KEY" };
+export const OPENAI_DEFAULTS = { baseUrl: "https://api.openai.com/v1", apiKeyEnv: "OPENAI_API_KEY", model: "gpt-4o" };
 
 export function openaiCompatProvider(name: "openai-compat" = "openai-compat", cfg: OpenAICompatConfig = {}): Provider {
   const baseUrl = cfg.baseUrl?.replace(/\/$/, "");
