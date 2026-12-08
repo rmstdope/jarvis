@@ -2,13 +2,14 @@
 import type { Tab } from "./tabs.ts";
 import { h } from "./ui.ts";
 
-export const TAB_MIN_PX = 96;
 const HOVER = "Ctrl+Tab or Ctrl+Alt+→ next tab · Ctrl+Shift+Tab or Ctrl+Alt+← previous tab";
 
 export interface StripOpts {
   /** Show a tab, or Chat with null. */
   show(key: string | null, focusDoc?: boolean): void;
   close(key: string): void;
+  /** Choose how many document tabs fit, using the supplied layout measurement. */
+  capacity?(count: number, fits: (count: number) => boolean): number;
 }
 export interface Strip {
   /** The strip itself (hidden while no document is open). */
@@ -24,12 +25,9 @@ export interface Strip {
   closeLists(): boolean;
 }
 
-/** A first estimate of how many document tabs fit: a test hook, else from the strip's width (all when it has none); `draw` corrects it against the real layout. */
-function capacity(el: HTMLElement): number {
-  const w = window as unknown as { __JV_TAB_CAPACITY__?: number };
-  if (typeof w.__JV_TAB_CAPACITY__ === "number") return w.__JV_TAB_CAPACITY__;
-  const width = el.clientWidth;
-  return width > 0 ? Math.max(1, Math.floor((width - 190) / TAB_MIN_PX)) : Infinity;
+function capacity(count: number, fits: (count: number) => boolean): number {
+  while (count > 1 && !fits(count)) count--;
+  return count;
 }
 
 /** Build the strip. It draws nothing until `draw` is called. */
@@ -77,11 +75,11 @@ export function createStrip(opts: StripOpts): Strip {
     el.replaceChildren();
     phoneList.replaceChildren();
     if (!any) { closePhone(false); moreOpen = false; return; }
-    // Start from the estimate, then hand one more tab to '⌄ n more' while the strip still overflows,
-    // so Chat (which never shrinks) keeps its full width and no tab runs past the edge.
-    let cap = Math.min(capacity(el), tabs.length);
+    const cap = (opts.capacity ?? capacity)(tabs.length, (count) => {
+      fill(tabs, active, count);
+      return el.clientWidth === 0 || el.scrollWidth <= el.clientWidth;
+    });
     fill(tabs, active, cap);
-    while (cap > 1 && el.scrollWidth > el.clientWidth) fill(tabs, active, --cap);
     if (!el.querySelector(".jv-more")) moreOpen = false;
     const entry = (key: string, title: string, closable: boolean) => h("div", { class: "jv-tablist-item" },
       h("button", { class: "jv-tablist-t", onClick: () => { opts.show(key === "chat" ? null : key, false); closePhone(true); } }, title),
