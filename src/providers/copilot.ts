@@ -43,35 +43,40 @@ function copilotErrorCode(exit: number, output: string): ProviderErrorCode {
   return "provider-error";
 }
 
-function copilotSharedArgs(modelId: string, reasoningEffort?: string): string[] {
-  return [
-    ...(modelId === COPILOT_CLI_DEFAULT ? [] : ["--model", modelId]),
-    "--disable-builtin-mcps",
-    "--no-custom-instructions",
-    ...(reasoningEffort ? ["--reasoning-effort", reasoningEffort] : []),
-  ];
+function copilotSharedArgs(modelId: string, reasoningEffort?: string): { model: string[]; hardening: string[]; effort: string[] } {
+  return {
+    model: modelId === COPILOT_CLI_DEFAULT ? [] : ["--model", modelId],
+    hardening: ["--disable-builtin-mcps", "--no-custom-instructions"],
+    effort: reasoningEffort ? ["--reasoning-effort", reasoningEffort] : [],
+  };
 }
 
 /** Build the Copilot CLI arguments for a headless, one-shot completion. */
 export function copilotOneShotArgs(modelId: string, prompt: string, reasoningEffort?: string): string[] {
+  const shared = copilotSharedArgs(modelId, reasoningEffort);
   return [
     "copilot",
     "-p", prompt,
-    ...copilotSharedArgs(modelId, reasoningEffort),
+    ...shared.model,
     "--silent",
     "--output-format", "json",
     "--no-color",
+    ...shared.hardening,
+    ...shared.effort,
   ];
 }
 
 /** Build the Copilot CLI arguments for an ACP session. */
 export function copilotAcpArgs(modelId: string): string[] {
+  const shared = copilotSharedArgs(modelId);
   return [
     "copilot",
     "--acp",
-    ...copilotSharedArgs(modelId),
+    ...shared.model,
     "--available-tools=",
+    ...shared.hardening,
     "--no-auto-update",
+    ...shared.effort,
   ];
 }
 
