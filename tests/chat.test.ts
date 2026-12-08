@@ -26,6 +26,64 @@ async function collect(gen: AsyncGenerator<{ type: string }>) {
   return out;
 }
 
+describe("reference resolution", () => {
+  test("title, kind, context and turn history cases", async () => {
+    const { ReferenceState, resolveReference } = await import("../src/chat/reference.ts");
+    const first = await ingest(t.dir, { source: "meeting", title: "Weekly sync", body: "first", author: "me" });
+    const second = await ingest(t.dir, { source: "meeting", title: "Weekly sync", body: "second", author: "me" });
+    const note = await ingest(t.dir, { source: "note", title: "Weekly sync", body: "note", author: "me" });
+    const exact = await ingest(t.dir, { source: "note", title: "Weekly sync meeting", body: "exact", author: "me" });
+    const the = await ingest(t.dir, { source: "note", title: "The roadmap", body: "plan", author: "me" });
+    const seen = [
+      { docId: first.id, title: "Weekly sync", source: "meeting" },
+      { docId: second.id, title: "WEEKLY SYNC", source: "meeting" },
+      { docId: note.id, title: "Weekly sync", source: "note" },
+    ];
+    type Step = { ref: string; source?: string; seen?: typeof seen; end?: boolean; kind: string; id?: string; options?: string[] };
+    const cases: { name: string; steps: Step[] }[] = [
+      { name: "exact title wins over kind", steps: [{ ref: "Weekly sync meeting", kind: "id", id: exact.id }] },
+      { name: "the is part of the title", steps: [{ ref: "the roadmap doc", kind: "id", id: the.id }] },
+      { name: "kind narrows a title", steps: [{ ref: "the Weekly sync note", kind: "id", id: note.id }] },
+      { name: "kind with no match does not narrow", steps: [{ ref: "the Weekly sync task", kind: "ambiguous" }] },
+      { name: "source constrains case-insensitive lookup", steps: [{ ref: "WEEKLY SYNC", source: "note", kind: "id", id: note.id }] },
+      { name: "missing", steps: [{ ref: "not here", kind: "not-found" }] },
+      { name: "mixed kinds are refused", steps: [{ ref: "Weekly sync", kind: "ambiguous" }] },
+      { name: "same kind asks, including repeated calls in one turn", steps: [
+        { ref: "the Weekly sync meeting", source: "meeting", kind: "question", options: [first.id, second.id] },
+        { ref: "Weekly sync", source: "meeting", kind: "question", options: [first.id, second.id] },
+      ] },
+      { name: "answer and later title request", steps: [
+        { ref: "Weekly sync", source: "meeting", kind: "question" },
+        { end: true, ref: "Weekly sync", source: "meeting", kind: "ambiguous" },
+        { ref: first.id, seen, kind: "id", id: first.id },
+        { end: true, ref: "Weekly sync", source: "meeting", kind: "question" },
+        { end: true, ref: first.id, seen, kind: "id", id: first.id },
+      ] },
+      { name: "context selection needs a question", steps: [
+        { ref: first.id, seen, kind: "question", options: [first.id, second.id] },
+        { ref: second.id, seen, kind: "question" },
+        { end: true, ref: second.id, seen, kind: "id", id: second.id },
+      ] },
+      { name: "duplicate context entries are not namesakes", steps: [
+        { ref: first.id, seen: [seen[0], seen[0]], kind: "id", id: first.id },
+      ] },
+      { name: "stale context still asks", steps: [
+        { ref: "missing-id", seen: [{ docId: "missing-id", title: "Weekly sync", source: "meeting" }, seen[0]], kind: "question" },
+      ] },
+    ];
+    for (const c of cases) {
+      const state = new ReferenceState();
+      for (const step of c.steps) {
+        if (step.end) state.turnEnded();
+        const result = resolveReference(t.dir, step.ref, step.source, step.seen, state, "jarvis_link");
+        expect([c.name, result.kind]).toEqual([c.name, step.kind]);
+        if (step.id && result.kind === "id") expect(result.id).toBe(step.id);
+        if (step.options && result.kind === "question") expect(result.ask.options.map((o) => o.id).sort()).toEqual([...step.options].sort());
+      }
+    }
+  });
+});
+
 describe("acp client", () => {
   test("initialize, session, prompt stream, permission refused, cancel", async () => {
     const c = new AcpClient(spawn("m", t.dir));

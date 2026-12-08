@@ -16,6 +16,7 @@ import { readBriefing } from "../briefings/store.ts";
 import { readPresentation } from "../core/presentations.ts";
 import { OpenFilter } from "./open.ts";
 import { distinguish } from "./choice.ts";
+import { ReferenceState } from "./reference.ts";
 
 export const CHAT_GROUNDED_BODY_CHARS = 60_000;
 export const CHAT_SNIPPET_CHARS = 8_000;
@@ -117,10 +118,8 @@ export interface ChatSession {
   lastResults: string[];
   busy: boolean;
   sources: { docId: string; title: string; source: string }[];
-  /** Titles the user has been asked to choose between in this session (jv-6c1); see `ActionContext.asked`. */
-  asked: Set<string>;
-  /** Titles the user was asked about in the last turn alone; see `ActionContext.answering` (jv-n51). */
-  askedLast: Set<string>;
+  /** Reference question history for this session. */
+  references: ReferenceState;
 }
 
 /** The configured chat model id (`JARVIS_CHAT_MODEL`, else config `chatModel`); undefined lets Copilot pick its default. */
@@ -222,7 +221,7 @@ export class ChatService {
     const id = ulid();
     const acpSessionId = await agent.newSession(this.dataDir);
     new ChangeLog(this.dataDir, conversationId ?? id); // validates the id
-    const s: ChatSession = { id, conversationId: conversationId ?? id, turn: "", attachments: {}, scope: { type: scope.type, ids }, acpSessionId, createdAt: this.now(), lastActive: this.now(), turns: 0, lastResults: [], busy: false, sources, asked: new Set(), askedLast: new Set() };
+    const s: ChatSession = { id, conversationId: conversationId ?? id, turn: "", attachments: {}, scope: { type: scope.type, ids }, acpSessionId, createdAt: this.now(), lastActive: this.now(), turns: 0, lastResults: [], busy: false, sources, references: new ReferenceState() };
     this.sessions.set(s.id, s);
     return s;
   }
@@ -338,7 +337,6 @@ export class ChatService {
     const failed: string[] = [];
     const asks: string[] = []; // questions to the user: not failures (jv-bt4)
     let seen: ChatSession["sources"] = [];
-    const asking = new Set<string>(); // a refusal this turn counts from the next one, once the user has been asked
     /** Run the agent's actions in order, each recorded and pushed as a `change` event. */
     let acted = false; // an answer that wrote an action block is never nudged to finish (jv-61t)
     let said = ""; // the text the person reads of this answer
@@ -347,7 +345,7 @@ export class ChatService {
         acted = true;
         chain = chain.then(async () => {
           try {
-            const r = await runTool(new ChangeLog(this.dataDir, s.conversationId), turn, a.tool, resolveRefs(a.args, aliases), { dataDir: this.dataDir, attachments, seen, asked: s.asked, answering: s.askedLast, asking, about: s.scope.type === "initiative" ? s.scope.ids[0] : undefined });
+            const r = await runTool(new ChangeLog(this.dataDir, s.conversationId), turn, a.tool, resolveRefs(a.args, aliases), { dataDir: this.dataDir, attachments, seen, references: s.references, about: s.scope.type === "initiative" ? s.scope.ids[0] : undefined });
             results.push(r.text);
             if (r.asked) asks.push(r.question ?? r.text);
             else if (r.change && !r.change.ok) failed.push(r.text);
@@ -440,8 +438,7 @@ export class ChatService {
       s.busy = false;
       if (files.length) rmSync(join(this.dataDir, ".index", "chat", "uploads", turn), { recursive: true, force: true }); // captured files were copied into the content repo
       s.lastResults = results;
-      for (const k of asking) s.asked.add(k);
-      s.askedLast = asking;
+      s.references.turnEnded();
       s.attachments = {};
       s.lastActive = this.now();
       this.updateHandlers.delete(s.acpSessionId);

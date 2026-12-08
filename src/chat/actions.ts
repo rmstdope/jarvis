@@ -8,7 +8,6 @@ import { basename, extname, join, relative } from "node:path";
 import { briefingPath, createBriefing } from "../briefings/store.ts";
 import { resolveAuthor } from "../core/config.ts";
 import { LINK_RELATIONS, link } from "../core/links.ts";
-import { withDb } from "../core/db.ts";
 import { readDocFile } from "../core/docs.ts";
 import { InitiativeRefError, requireInitiative } from "../core/initiativeRef.ts";
 import { readSidecar, type EdgeLine } from "../core/sidecar.ts";
@@ -19,7 +18,8 @@ import { addTask, setTaskStatus, updateTask } from "../core/tasks.ts";
 import type { Relation } from "../core/constants.ts";
 import { meetingToPayload } from "../producers/meeting.ts";
 import { pdfToPayload } from "../producers/pdf.ts";
-import { AmbiguousPick, distinguish, onOneDay } from "./choice.ts";
+import { AmbiguousPick } from "./choice.ts";
+import { ReferenceState, resolveReference } from "./reference.ts";
 import { createdOp, type Change, type ChangeItem, type ChangeKind, type ChangeLog, type Op } from "./changes.ts";
 
 /** The tool names the agent sees, with a one-line description and JSON-schema properties each. */
@@ -45,12 +45,8 @@ export interface ActionContext {
   attachments: Record<string, string>;
   /** The items whose ids the agent saw in this turn's context; an id it picks among several of one kind sharing a title is refused once (jv-6c1). */
   seen?: { docId: string; title: string; source: string }[];
-  /** Titles ("source:title", lower case) the user was asked about in an earlier turn of this chat session: the agent's pick among them by id stands for the rest of the session (`pickFromContext`); the title path reads `answering` instead. */
-  asked?: ReadonlySet<string>;
-  /** Titles ("source:title", lower case) the user was asked about in the turn just before this one: this turn answers them, so the agent passing such a title again is refused with ids rather than asked twice. A title asked about in any earlier turn is asked again when named (jv-n51). */
-  answering?: ReadonlySet<string>;
-  /** Where a refusal records the title it asked about, for `asked` from the next turn on. */
-  asking?: Set<string>;
+  /** Question history for this conversation. */
+  references?: ReferenceState;
   /** The tool being run, recorded on the question it may raise. */
   tool?: string;
   /** The id of the initiative an initiative-scoped chat is about: a create named like it changes it instead (jv-2uf). */
@@ -67,83 +63,13 @@ const kindOfDoc = (dataDir: string, id: string): ChangeItem["kind"] => {
   return s === "task" ? "task" : s === "initiative" ? "initiative" : "doc";
 };
 const item = (dataDir: string, id: string): ChangeItem => ({ id, title: titleOf(dataDir, id), kind: kindOfDoc(dataDir, id) });
-/** Kind words a person may put after an item's name when saying it ("the Weekly sync meeting"). */
-const KIND_WORDS = "note|meeting|task|initiative|briefing|presentation|deck|doc|document|item|page|article|video|file|transcript";
-/** The kind words that name one of the four sources a person asks for by kind; the rest ("doc", "page", "briefing", "deck"...) narrow nothing. */
-const SOURCE_OF_KIND_WORD: Record<string, string> = { note: "note", meeting: "meeting", task: "task", initiative: "initiative" };
-/** The source a reference's trailing kind word names, if it has one ("Weekly sync meeting" is a "meeting"). */
-const sourceOfTrailingKind = (ref: string): string | undefined => {
-  const word = new RegExp(`\\s+(${KIND_WORDS})$`, "i").exec(ref.trim())?.[1];
-  return word ? SOURCE_OF_KIND_WORD[word.toLowerCase()] : undefined;
+/** Adapt the resolver's result to the action's existing error handling. */
+const refOf = (ctx: ActionContext, ref: string, source?: string): string => {
+  const result = resolveReference(ctx.dataDir, ref, source, ctx.seen, ctx.references ?? new ReferenceState(), ctx.tool ?? "");
+  if (result.kind === "question") throw new AmbiguousPick(result.ask);
+  if (result.kind === "ambiguous") throw new Error(result.error);
+  return result.kind === "id" ? result.id : ref;
 };
-/** The forms of a reference to try in turn: as given, without a trailing kind word, then also without a leading "the" ("The roadmap" stays findable as "the roadmap doc"). */
-const titleForms = (ref: string): string[] => {
-  const asGiven = ref.trim();
-  const noKind = asGiven.replace(new RegExp(`\\s+(?:${KIND_WORDS})$`, "i"), "").trim();
-  const strip = (s: string): string => s.replace(/^the\s+/i, "").trim();
-  return [...new Set([asGiven, noKind, strip(noKind), strip(asGiven)])].filter(Boolean);
-};
-/**
- * The id an action's reference names: the reference itself when it is an id, else the one indexed
- * item of `source` (any source when omitted) whose title matches it, ignoring the case of ASCII
- * letters (SQLite NOCASE). A title is tried as given first, then as a person says it with "the" and
- * a kind word around it ("the Weekly sync meeting" finds "Weekly sync"), so a title that itself ends
- * in a kind word still wins. The kind word also picks the one item of that kind when several share the title (jv-ldo). Several matches of one kind make the user be asked which (`AmbiguousPick`, jv-bt4); in the turn that answers that question, or across kinds, they are refused listing each id so the agent can choose. The agent sees
- * ids only for what retrieval put in its context, so it names everything else by title (jv-zyp).
- * No match leaves the reference as it is, for the action to report as not found.
- */
-const resolveRef = (ctx: ActionContext, ref: string, source?: string): string => {
-  const dataDir = ctx.dataDir;
-  if (readDocFile(dataDir, ref)) return ref;
-  for (const title of titleForms(ref)) {
-    let found = withDb(dataDir, (db) =>
-      db.query<{ id: string; title: string; created_at: string; source: string }, [string, string | null]>("SELECT id, title, created_at, source FROM documents WHERE title = ?1 COLLATE NOCASE AND (?2 IS NULL OR source = ?2) ORDER BY created_at DESC").all(title, source ?? null));
-    // The kind word the user said picks among items sharing the title, when it leaves exactly one (jv-ldo).
-    // Not when the matching title itself ends in the kind word ("Standup meeting"): there the word is part of the name.
-    const said = title !== ref.trim() && !sourceOfTrailingKind(title) ? sourceOfTrailingKind(ref) : undefined;
-    if (found.length > 1 && said) {
-      const narrowed = found.filter((f) => f.source === said);
-      if (narrowed.length >= 1) found = narrowed; // one left is the item; several left are asked about as a group
-    }
-    // Several of one kind share the title: ask the user which; otherwise (a mix of kinds, or the user is answering that very question this turn) the agent picks by id (jv-bt4).
-    // A title asked about in an older turn is asked again: a new request naming it says nothing about which (jv-n51).
-    const kind = found[0]?.source, name = found[0]?.title.toLowerCase();
-    if (found.length > 1 && found.every((f) => f.source === kind) && !ctx.answering?.has(`${kind}:${name}`)) {
-      ctx.asking?.add(`${kind}:${name}`);
-      throw askWhich(dataDir, found.map((f) => f.id), found[0].title, kind, ctx);
-    }
-    if (found.length > 1) throw new Error(`more than one item is called "${title}": ${found.map((f) => `${f.title} [${f.id}] from ${f.created_at.slice(0, 10)}`).join(", ")}; pass one of these ids, or ask the user which`);
-    if (found[0]) return found[0].id;
-  }
-  return ref;
-};
-/**
- * The id the agent passed, unless it picked it from several items of one kind in its context that
- * share a title, and the user has not been asked which yet: retrieval put them all in front of it,
- * so its choice would be a guess the title path refuses (jv-6c1). Refused once per title per chat
- * session, naming each item, even when the user's words already told them apart (the navigator's
- * call: one extra question beats guessing at their words); after that every pick among them stands
- * for the rest of the session, a later vague request or a newly retrieved namesake included.
- * "Kind" is the item's source, as in `resolveRef`.
- */
-const pickFromContext = (dataDir: string, ref: string, ctx: ActionContext): string => {
-  const picked = ctx.seen?.find((s) => s.docId === ref);
-  if (!picked || !ctx.seen) return ref;
-  const key = `${picked.source}:${picked.title.toLowerCase()}`;
-  const same = [...new Set(ctx.seen.filter((s) => s.source === picked.source && s.title.toLowerCase() === picked.title.toLowerCase()).map((s) => s.docId))];
-  if (same.length < 2 || ctx.asked?.has(key)) return ref;
-  ctx.asking?.add(key);
-  throw askWhich(dataDir, same, picked.title, picked.source, ctx);
-};
-/** The refusal that asks the user which of the items `ids` (all of one kind, sharing `title`) they mean. */
-const askWhich = (dataDir: string, ids: string[], title: string, source: string, ctx: ActionContext): AmbiguousPick => {
-  const rows = withDb(dataDir, (db) =>
-    db.query<{ id: string; title: string; created_at: string }, string[]>(`SELECT id, title, created_at FROM documents WHERE id IN (${ids.map(() => "?").join(",")}) ORDER BY created_at DESC`).all(...ids))
-    .map((r) => ({ ...r, body: readDocFile(dataDir, r.id)?.body ?? "" }));
-  return new AmbiguousPick({ tool: ctx.tool ?? "", title, source, sameDay: onOneDay(rows), options: distinguish(rows) });
-};
-/** The id an action's reference names, by title (`resolveRef`) or as an id the agent picked from its context (`pickFromContext`). */
-const refOf = (ctx: ActionContext, ref: string, source?: string): string => pickFromContext(ctx.dataDir, resolveRef(ctx, ref, source), ctx);
 const slugify = (s: string): string => s.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48) || "deck";
 
 /** Verb after "Couldn't" for a failed row. */
