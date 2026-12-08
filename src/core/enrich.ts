@@ -7,6 +7,7 @@ import { getEmbedder } from "./embed.ts";
 import { EntityResolver, isEntityKind } from "./entities.ts";
 import type { Mention } from "./frontmatter.ts";
 import { loadGlossary } from "./glossary.ts";
+import { maySendDocumentBodyToModel } from "./privacy.ts";
 import { enrichPrompt, enrichSummaryOnlyPrompt } from "./prompts.ts";
 import type { Router } from "../providers/router.ts";
 import { parseJsonObject, TruncationError, type ResolvedModel } from "../providers/types.ts";
@@ -145,6 +146,11 @@ export async function enrich(dataDir: string, router: Router | null, opts: Enric
       if (!doc) {
         result.details.push({ id, status: "failed", reason: "file missing" });
         result.failed++;
+        continue;
+      }
+      if (!maySendDocumentBodyToModel(dataDir, model, doc.frontmatter.source)) {
+        result.details.push({ id, status: "skipped", reason: "meeting transcripts are not allowed with this model" });
+        result.skipped++;
         continue;
       }
       try {

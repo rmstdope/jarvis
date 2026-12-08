@@ -3,6 +3,7 @@ import { CLEANUP_GLOSSARY_LINES, CLEANUP_MIN_OUTPUT_RATIO, CLEANUP_PIECE_CHARS, 
 import { openDb } from "./db.ts";
 import { readDocFile, rebuildChunks, upsertDocRow, writeDocFile } from "./docs.ts";
 import { loadGlossary, type Glossary } from "./glossary.ts";
+import { maySendDocumentBodyToModel } from "./privacy.ts";
 import { cleanupPrompt } from "./prompts.ts";
 import { escapeRegExp } from "./util.ts";
 import type { Router } from "../providers/router.ts";
@@ -94,7 +95,7 @@ export async function cleanup(dataDir: string, router: Router | null, opts: Clea
         const det = deterministicCleanup(doc.body, g);
         let text = det.text;
         let usedLlm = false;
-        if (model) {
+        if (model && maySendDocumentBodyToModel(dataDir, model, doc.frontmatter.source)) {
           const lines = glossarySubset(g, text);
           const pieces = packPieces(text);
           const out: string[] = [];
@@ -116,7 +117,7 @@ export async function cleanup(dataDir: string, router: Router | null, opts: Clea
           continue;
         }
         doc.body = text;
-        doc.frontmatter.metadata = { ...(doc.frontmatter.metadata ?? {}), cleanup_version: CLEANUP_TARGET_VERSION, cleanup: { version: CLEANUP_TARGET_VERSION, deterministic_fixes: det.fixes, llm_model: model?.id ?? null } };
+        doc.frontmatter.metadata = { ...(doc.frontmatter.metadata ?? {}), cleanup_version: CLEANUP_TARGET_VERSION, cleanup: { version: CLEANUP_TARGET_VERSION, deterministic_fixes: det.fixes, llm_model: usedLlm ? model?.id ?? null : null } };
         const { hash } = writeDocFile(dataDir, doc);
         upsertDocRow(db, doc, { fileHash: hash });
         rebuildChunks(db, id, doc.body);

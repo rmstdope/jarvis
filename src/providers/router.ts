@@ -76,6 +76,7 @@ function wrap(re: RouterEntry, kind: TaskKind): ResolvedModel {
     id: `${re.entry.provider}:${re.entry.id}`,
     provider: re.entry.provider,
     model: re.entry.id,
+    local: re.entry.provider === "local",
     complete(prompt: string, opts: CompleteOpts = {}) {
       return re.provider.complete(re.entry.id, prompt, { ...opts, reasoningEffort: opts.reasoningEffort ?? effort });
     },

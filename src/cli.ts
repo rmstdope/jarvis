@@ -523,6 +523,7 @@ register("scan-inbox", "scan-inbox [--inbox <dir> --llm --commit --dry-run --lim
 register("summarize", "summarize <docId> [--commit]", async ({ dataDir, positional, flags }) => {
   if (!positional[0]) throw new Error("usage: jarvis summarize <docId> [--commit]");
   const b = await draftMeetingSummary(dataDir(), await getRouter(), positional[0], { commit: flagBool(flags, "commit"), author: flagStr(flags, "author") });
+  if (!b) return;
   console.log(`${b.status} briefing ${b.id}  "${b.title}"`);
   await reindex(dataDir(), { embed: false });
 });

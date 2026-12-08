@@ -1,5 +1,6 @@
 import { ASK_CONTEXT_CHARS, ASK_DEFAULT_LIMIT, ASK_MAX_CONTEXT_CHARS, ASK_MAX_LIMIT, ASK_MAX_TOKENS } from "./constants.ts";
 import { readDocFile } from "./docs.ts";
+import { maySendDocumentBodyToModel } from "./privacy.ts";
 import { askPrompt } from "./prompts.ts";
 import { search, type SearchMode } from "./search.ts";
 import { modelsPath } from "../providers/models.ts";
@@ -25,12 +26,14 @@ export async function ask(dataDir: string, router: Router | null, question: stri
   const limit = Math.min(ASK_MAX_LIMIT, Math.max(1, opts.limit ?? ASK_DEFAULT_LIMIT));
   const maxChars = Math.min(ASK_MAX_CONTEXT_CHARS, Math.max(1000, opts.contextChars ?? ASK_CONTEXT_CHARS));
   const hits = await search(dataDir, question, { mode: opts.mode ?? "hybrid", limit });
+  const model = router?.resolve({ kind: "synthesis", minQuality: "high" });
   const parts: string[] = [];
   const citations: AskResult["citations"] = [];
   let used = 0;
   for (const h of hits) {
     const doc = readDocFile(dataDir, h.docId);
     if (!doc) continue;
+    if (model && !maySendDocumentBodyToModel(dataDir, model, doc.frontmatter.source)) continue;
     const part = `[${h.docId}] ${doc.frontmatter.title}\n${doc.body}`;
     if (used + part.length > maxChars) {
       const room = maxChars - used;
@@ -44,7 +47,6 @@ export async function ask(dataDir: string, router: Router | null, question: stri
     used += part.length;
   }
   if (parts.length === 0) return { answer: NO_CONTEXT_ANSWER, model: "none", citations: [] };
-  const model = router?.resolve({ kind: "synthesis", minQuality: "high" });
   if (!model) return { answer: NO_MODEL_ANSWER, model: "none", citations, skipped: `add or enable a [[model]] with quality = "high" in ${modelsPath()}, or run jarvis doctor` };
   const answer = await model.complete(askPrompt(question, parts.join("\n\n---\n\n")), { maxTokens: ASK_MAX_TOKENS });
   return { answer: answer.trim(), model: model.id, citations };

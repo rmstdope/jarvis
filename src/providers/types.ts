@@ -17,6 +17,7 @@ export interface ResolvedModel {
   id: string; // "provider:model"
   provider: string;
   model: string;
+  local: boolean;
   complete(prompt: string, opts?: CompleteOpts): Promise<string>;
 }
 export interface Provider {

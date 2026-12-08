@@ -4,6 +4,7 @@ import { resolveAuthor } from "./config.ts";
 import { openDb } from "./db.ts";
 import { refinePrompt, type RefineCandidate } from "./prompts.ts";
 import { appendSidecar, sidecarKeys } from "./sidecar.ts";
+import { maySendDocumentBodyToModel } from "./privacy.ts";
 import { nowIso } from "./util.ts";
 import type { Router } from "../providers/router.ts";
 import { parseJsonObject } from "../providers/types.ts";
@@ -28,20 +29,30 @@ export async function refine(dataDir: string, router: Router | null, opts: { lim
     const keys = sidecarKeys(dataDir);
     const rows = db
       .query(
-        `SELECT e.src, e.dst, e.weight, s.title AS st, s.summary AS ss, substr(s.body,1,?1) AS sb, d.title AS dt, d.summary AS ds, substr(d.body,1,?1) AS db
+        `SELECT e.src, e.dst, e.weight, s.title AS st, s.summary AS ss, s.source AS ssource, substr(s.body,1,?1) AS sb, d.title AS dt, d.summary AS ds, d.source AS dsource, substr(d.body,1,?1) AS db
          FROM edges e JOIN documents s ON s.id = e.src JOIN documents d ON d.id = e.dst WHERE e.created_by = 'embedding' ORDER BY e.src, e.dst`,
       )
-      .all(REFINE_BLURB_CHARS) as { src: string; dst: string; weight: number; st: string; ss: string | null; sb: string; dt: string; ds: string | null; db: string }[];
+      .all(REFINE_BLURB_CHARS) as { src: string; dst: string; weight: number; st: string; ss: string | null; ssource: string; sb: string; dt: string; ds: string | null; dsource: string; db: string }[];
     let pending = rows.filter((r) => !keys.has(`${r.src}\t${r.dst}`));
-    if (opts.limit !== undefined) pending = pending.slice(0, opts.limit);
-    res.candidates = pending.length;
     if (pending.length === 0) return res;
     const model = router?.resolve({ kind: "edge-judge", minQuality: "standard" }) ?? null;
     if (!model) {
+      res.candidates = pending.length;
       res.skipped = "no edge-judge model; candidates stay related";
       return res;
     }
     res.model = model.id;
+    const eligible = pending.filter((r) =>
+      maySendDocumentBodyToModel(dataDir, model, r.ssource) && maySendDocumentBodyToModel(dataDir, model, r.dsource),
+    );
+    if (eligible.length === 0) {
+        res.skipped = "all candidates contain meeting transcripts disallowed for this model";
+        return res;
+    }
+    pending = eligible;
+    if (opts.limit !== undefined) pending = pending.slice(0, opts.limit);
+    res.candidates = pending.length;
+    if (pending.length === 0) return res;
     if (opts.dryRun) return res;
     const author = resolveAuthor(opts.author);
     const delEmb = db.query("DELETE FROM edges WHERE src = ? AND dst = ? AND created_by = 'embedding'");

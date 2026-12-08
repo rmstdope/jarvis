@@ -85,6 +85,8 @@ describe("router.resolve", () => {
     const r = await createRouter({ config, factory: fakeFactory({ "local:gemma4:26b": true, "local:qwen3:8b": true, "copilot:gpt-4.1": true, "openai-compat:Qwen3-x": false }, log) });
     expect(r.resolve({ kind: "cleanup", minQuality: "high" })!.id).toBe("local:gemma4:26b"); // bestFor restricts
     expect(r.resolve({ kind: "summary" })!.id).toBe("copilot:gpt-4.1"); // bestFor summary
+    expect(r.resolve({ kind: "cleanup" })!.local).toBe(true);
+    expect(r.resolve({ kind: "summary" })!.local).toBe(false);
     expect(r.resolve({ kind: "tag", minQuality: "cheap" })!.id).toBe("copilot:gpt-4.1"); // preference copilot first
     expect(r.resolve({ kind: "synthesis", minQuality: "high", lang: "de" })!.id).toBe("copilot:gpt-4.1"); // gemma excluded by lang
     expect(r.resolve({ kind: "cleanup", minQuality: "high", lang: "sv" })!.id).toBe("local:gemma4:26b");

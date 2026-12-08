@@ -324,6 +324,20 @@ describe("chat service", () => {
     expect(svc.buildPrompt(s, "Link the Weekly sync meeting to the Zoom drift note.").prompt).toContain("zebrafish");
     await svc.shutdown();
   });
+  test("item-scoped chat and transcript attachments both omit restricted transcript bodies", async () => {
+    const meeting = await ingest(t.dir, { source: "meeting", title: "Weekly sync", body: "private meeting transcript", author: "me" });
+    const svc = new ChatService(t.dir, { spawn });
+    const scoped = await svc.create({ type: "item", ids: [meeting.id] });
+    const itemPrompt = svc.buildPrompt(scoped, "summarize this");
+    expect(itemPrompt.prompt).toContain(`[${meeting.id}] Weekly sync`);
+    expect(itemPrompt.prompt).not.toContain("private meeting transcript");
+    const attachmentPrompt = svc.buildPrompt(scoped, "capture this", [
+      { name: "call.vtt", bytes: new TextEncoder().encode("private attached transcript") },
+    ]);
+    expect(attachmentPrompt.prompt).not.toContain("private attached transcript");
+    expect(attachmentPrompt.prompt).toContain("meeting transcript");
+    await svc.shutdown();
+  });
   test("HTTP routes stream NDJSON and map errors", async () => {
     const ctx = { dataDir: t.dir, chatDeps: { spawn } };
     const call = (method: string, path: string, body?: unknown) => handle(new Request(`http://127.0.0.1:7281${path}`, { method, body: body === undefined ? undefined : JSON.stringify(body), headers: { "content-type": "application/json" } }), ctx);

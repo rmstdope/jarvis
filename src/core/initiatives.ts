@@ -11,6 +11,7 @@ import { initiativeSuggestPrompt } from "./prompts.ts";
 import { search } from "./search.ts";
 import { listTasks, type Suggestion, type TaskItem } from "./tasks.ts";
 import { nowIso } from "./util.ts";
+import { maySendDocumentBodyToModel } from "./privacy.ts";
 import type { Router } from "../providers/router.ts";
 import { parseJsonObject } from "../providers/types.ts";
 
@@ -272,6 +273,7 @@ export async function initiativeSuggestions(dataDir: string, id: string, opts: {
     const cands = new Map<string, { id: string; title: string; source: string; author: string; blurb: string }>();
     for (const h of hits) {
       if (tied.has(h.docId) || cands.has(h.docId) || h.source === "task" || h.source === "initiative") continue;
+      if (!maySendDocumentBodyToModel(dataDir, model, h.source)) continue;
       const row = getDocRow(db, h.docId);
       if (!row) continue;
       cands.set(h.docId, { id: h.docId, title: h.title, source: h.source, author: row.author, blurb: (row.summary ?? row.body.slice(0, REFINE_BLURB_CHARS)).replace(/\s+/g, " ") });

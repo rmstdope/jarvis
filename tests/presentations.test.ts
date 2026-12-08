@@ -8,7 +8,7 @@ import { search } from "../src/core/search.ts";
 import { withDb } from "../src/core/db.ts";
 import { draftMeetingSummary } from "../src/core/meetingSummary.ts";
 import { scanInbox, classifyFolder, acquireLock, readState } from "../src/core/inbox.ts";
-import { readBriefing, listBriefings } from "../src/briefings/store.ts";
+import { listBriefings } from "../src/briefings/store.ts";
 import { readDocFile } from "../src/core/docs.ts";
 import { handle } from "../src/server.ts";
 import { fakeRouter, noRouter } from "./fakeRouter.ts";
@@ -177,9 +177,12 @@ describe("presentations", () => {
 describe("meeting summary", () => {
   test("drafts a meeting-summary briefing with the three sections", async () => {
     const doc = await ingest(t.dir, { source: "meeting", title: "Weekly", body: "Anna: we decided to ship.", author: "me", tags: ["weekly"] });
+    mkdirSync(join(t.dir, "config"), { recursive: true });
+    writeFileSync(join(t.dir, "config", "team.toml"), "[privacy]\ntranscripts_to_cloud = true\n");
     await expect(draftMeetingSummary(t.dir, noRouter, doc.id)).rejects.toThrow(/synthesis/);
     let prompt = "";
     const b = await draftMeetingSummary(t.dir, fakeRouter((p) => { prompt = p; return "```markdown\n## Discussion\n\nShipping.\n\n## Decisions\n\n- Ship it.\n```"; }), doc.id);
+    if (!b) throw new Error("expected an allowed meeting summary");
     expect(prompt).toContain("## Action items");
     expect(prompt).toContain("Anna: we decided to ship.");
     expect(b).toMatchObject({ kind: "meeting-summary", status: "draft", title: "Meeting summary: Weekly" });
@@ -187,7 +190,16 @@ describe("meeting summary", () => {
     expect(b.body).toContain("## Action items\n\nNone.");
     expect(b.body).not.toContain("```");
     const c = await draftMeetingSummary(t.dir, fakeRouter(() => "## Discussion\n\nx\n\n## Decisions\n\nNone.\n\n## Action items\n\nNone."), doc.id, { commit: true });
+    if (!c) throw new Error("expected an allowed committed meeting summary");
     expect(c.status).toBe("approved");
+  });
+  test("skips a cloud summary when team privacy forbids transcripts", async () => {
+    const doc = await ingest(t.dir, { source: "meeting", title: "Private", body: "do not send", author: "me" });
+    let calls = 0;
+    const result = await draftMeetingSummary(t.dir, fakeRouter(() => { calls++; return "summary"; }), doc.id);
+    expect(result).toBeNull();
+    expect(calls).toBe(0);
+    expect(listBriefings(t.dir)).toEqual([]);
   });
 });
 
@@ -246,14 +258,13 @@ describe("inbox", () => {
     expect(doc.frontmatter.source_url).toMatch(/#capture=[0-9A-Z]{26}$/);
     expect(doc.body).toContain("Anna: we use Acorn daily");
     expect(doc.frontmatter.metadata!.cleanup_version).toBe(1);
-    const b = readBriefing(t.dir, by.weekly.briefingId!)!;
-    expect(b.kind).toBe("meeting-summary");
-    expect(b.frontmatter.source_doc).toBe(by.weekly.docId);
+    expect(by.weekly.briefingId).toBeUndefined();
+    expect(listBriefings(t.dir)).toEqual([]);
     const standup = readDocFile(t.dir, by.standup.docId!)!;
     expect(standup.body).toContain("whisper text");
     expect(standup.body).toContain("## Draft transcript (raw)");
     expect(withDb(t.dir, (db) => (db.query("SELECT count(*) c FROM documents WHERE source='meeting'").get() as any).c)).toBe(2);
-    // a failing summary leaves state for resume; rerun completes
+    // a missing model leaves state for resume; privacy blocks transcripts even when a model appears
     mkdirSync(join(inbox, "retry"));
     writeFileSync(join(inbox, "retry", "t.txt"), "plain transcript");
     old(join(inbox, "retry")); old(join(inbox, "retry", "t.txt"));
@@ -265,7 +276,7 @@ describe("inbox", () => {
     expect(existsSync(join(inbox, "retry", ".scan.lock"))).toBe(false);
     const r3 = await scanInbox(t.dir, { inbox, router });
     expect(r3.results.find((x) => x.slug === "retry")).toMatchObject({ status: "archived", docId: retry.docId });
-    expect(listBriefings(t.dir).length).toBe(3);
+    expect(listBriefings(t.dir).length).toBe(0);
     // lock held by a live pid on this host is respected
     mkdirSync(join(inbox, "busy"));
     writeFileSync(join(inbox, "busy", "t.txt"), "x");
