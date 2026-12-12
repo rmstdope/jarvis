@@ -5,7 +5,7 @@ import { OMLX_EMBED_MODEL, OMLX_URL, PROBE_TIMEOUT_MS } from "../core/constants.
 import { COPILOT_CLI_DEFAULT } from "./copilot.ts";
 import { OPENAI_DEFAULTS } from "./openaiCompat.ts";
 import { ollamaModels } from "./local.ts";
-import { fixSentence, REASONING_EFFORTS, TASK_KINDS, type Fix, type Quality, type ReasoningEffort, type TaskKind } from "./types.ts";
+import { fixSentence, QUALITY_RANK, REASONING_EFFORTS, TASK_KINDS, type Fix, type Quality, type ReasoningEffort, type TaskKind } from "./types.ts";
 
 export type ProviderName = "local" | "copilot" | "openai-compat";
 export const PROVIDER_NAMES: ProviderName[] = ["local", "copilot", "openai-compat"];
@@ -79,7 +79,7 @@ export function modelsSignature(): string {
 }
 
 function asQuality(q: unknown, onInvalid: (value: unknown) => void): Quality {
-  if (q === "cheap" || q === "standard" || q === "high") return q;
+  if (typeof q === "string" && Object.hasOwn(QUALITY_RANK, q)) return q as Quality;
   if (q !== undefined) onInvalid(q);
   return "standard";
 }
@@ -106,13 +106,24 @@ export class ModelsTomlSyntaxError extends Error {
   }
 }
 
+const oneOf = (values: string[]): string => `${values.slice(0, -1).join(", ")} or ${values.at(-1)}`;
+/** How to fix each kind of thing {@link parseModelsToml} drops, without the file name: a dropped value's fix names what is allowed. */
+const DROP_FIXES = {
+  table: `spell each table [[model]] and give it a provider and id, with provider ${oneOf(PROVIDER_NAMES)}`,
+  preference: `write preference as a list drawn from ${PROVIDER_NAMES.slice(0, -1).join(", ")} and ${PROVIDER_NAMES.at(-1)}`,
+  quality: `set quality to ${oneOf(Object.keys(QUALITY_RANK))}`,
+  bestFor: `list only ${oneOf(TASK_KINDS)} in bestFor`,
+  effortTask: `key reasoningEffortByTask only by ${oneOf(TASK_KINDS)}`,
+};
+
 /**
  * Parse models.toml, returning the values kept and, in `ignored`, what was dropped or replaced and why: tables,
- * `[[model]]` entries, preference entries, an invalid quality and unknown task names. An optional field of the
+ * `[[model]]` entries, preference entries, an invalid quality and unknown task names; and in `fixes`, how to fix
+ * each kind of drop, once. An optional field of the
  * wrong type (and reasoning effort on a non-copilot model) is left out without a diagnostic. Throws on malformed
  * TOML or an invalid reasoning effort.
  */
-export function parseModelsToml(text: string): { preference: ProviderName[]; models: ModelEntry[]; ignored: string[] } {
+export function parseModelsToml(text: string): { preference: ProviderName[]; models: ModelEntry[]; ignored: string[]; fixes: string[] } {
   let t: { preference?: unknown; model?: unknown; models?: unknown };
   try {
     t = Bun.TOML.parse(text) as typeof t;
@@ -120,24 +131,29 @@ export function parseModelsToml(text: string): { preference: ProviderName[]; mod
     throw new ModelsTomlSyntaxError(e instanceof Error ? e.message : String(e));
   }
   const ignored: string[] = [];
+  const fixes = new Set<string>();
+  const drop = (kind: keyof typeof DROP_FIXES, what: string): void => {
+    ignored.push(what);
+    fixes.add(DROP_FIXES[kind]);
+  };
   if (t.models !== undefined) {
     const tables = Array.isArray(t.models) && t.models.some((value) => !!value && typeof value === "object");
-    ignored.push(tables ? "the [[models]] table" : "the models key");
+    drop("table", tables ? "the [[models]] table" : "the models key");
   }
-  if (t.preference !== undefined && !Array.isArray(t.preference)) ignored.push("the preference value");
+  if (t.preference !== undefined && !Array.isArray(t.preference)) drop("preference", "the preference value");
   const preference = Array.isArray(t.preference)
     ? t.preference.filter((p) => {
         const valid = PROVIDER_NAMES.includes(p as ProviderName);
-        if (!valid) ignored.push(`preference entry ${JSON.stringify(p)}`);
+        if (!valid) drop("preference", `preference entry ${JSON.stringify(p)}`);
         return valid;
       }) as ProviderName[]
     : DEFAULT_PREFERENCE;
-  if (t.model !== undefined && !Array.isArray(t.model)) ignored.push("the [model] table");
+  if (t.model !== undefined && !Array.isArray(t.model)) drop("table", "the [model] table");
   const models: ModelEntry[] = [];
   const entries = Array.isArray(t.model) ? (t.model as Record<string, unknown>[]) : [];
   for (const [i, m] of entries.entries()) {
     if (!m || typeof m !== "object") {
-      ignored.push(`the [[model]] #${i + 1} is not a table`);
+      drop("table", `the [[model]] #${i + 1} is not a table`);
       continue;
     }
     if (!isKey(m.provider) || !isKey(m.id) || !PROVIDER_NAMES.includes(m.provider as ProviderName)) {
@@ -153,23 +169,23 @@ export function parseModelsToml(text: string): { preference: ProviderName[]; mod
             : provider === "missing"
               ? "missing provider, with an id that is empty or not a string"
               : "missing id, with a provider that is empty or not a string";
-        ignored.push(`the [[model]] #${i + 1} ${both}`);
-      } else if (provider !== "ok") ignored.push(`the [[model]] with id "${m.id}" ${wrong("provider", provider)}`);
-      else if (!PROVIDER_NAMES.includes(m.provider as ProviderName)) ignored.push(`the [[model]] with provider "${m.provider}"${id === "ok" ? ` (${m.id})` : ` ${wrong("id", id)}`}`);
-      else if (id !== "ok") ignored.push(`the [[model]] with provider "${m.provider}" ${wrong("id", id)}`);
+        drop("table", `the [[model]] #${i + 1} ${both}`);
+      } else if (provider !== "ok") drop("table", `the [[model]] with id "${m.id}" ${wrong("provider", provider)}`);
+      else if (!PROVIDER_NAMES.includes(m.provider as ProviderName)) drop("table", `the [[model]] with provider "${m.provider}"${id === "ok" ? ` (${m.id})` : ` ${wrong("id", id)}`}`);
+      else if (id !== "ok") drop("table", `the [[model]] with provider "${m.provider}" ${wrong("id", id)}`);
       continue;
     }
     const where = `models.toml [[model]] ${m.provider}:${m.id}`;
     const entry: ModelEntry = {
       provider: m.provider as ProviderName,
       id: m.id,
-      quality: asQuality(m.quality, (value) => ignored.push(`the [[model]] with provider "${m.provider}" (${m.id}) has invalid quality ${JSON.stringify(value)}`)),
+      quality: asQuality(m.quality, (value) => drop("quality", `the [[model]] with provider "${m.provider}" (${m.id}) has invalid quality ${JSON.stringify(value)}`)),
     };
     if (Array.isArray(m.langs)) entry.langs = m.langs.map(String);
     if (Array.isArray(m.bestFor)) {
       entry.bestFor = m.bestFor.filter((k) => {
         const valid = TASK_KINDS.includes(k as TaskKind);
-        if (!valid) ignored.push(`the [[model]] with provider "${m.provider}" (${m.id}) has unknown bestFor ${JSON.stringify(k)}`);
+        if (!valid) drop("bestFor", `the [[model]] with provider "${m.provider}" (${m.id}) has unknown bestFor ${JSON.stringify(k)}`);
         return valid;
       }) as TaskKind[];
     }
@@ -179,7 +195,7 @@ export function parseModelsToml(text: string): { preference: ProviderName[]; mod
         entry.reasoningEffortByTask = {};
         for (const [k, v] of Object.entries(m.reasoningEffortByTask as Record<string, unknown>)) {
           if (TASK_KINDS.includes(k as TaskKind)) entry.reasoningEffortByTask[k as TaskKind] = asEffort(v, where);
-          else ignored.push(`the [[model]] with provider "${m.provider}" (${m.id}) has unknown reasoningEffortByTask ${JSON.stringify(k)}`);
+          else drop("effortTask", `the [[model]] with provider "${m.provider}" (${m.id}) has unknown reasoningEffortByTask ${JSON.stringify(k)}`);
         }
       }
     }
@@ -188,7 +204,7 @@ export function parseModelsToml(text: string): { preference: ProviderName[]; mod
     if (m.extraBody && typeof m.extraBody === "object") entry.extraBody = m.extraBody as Record<string, unknown>;
     models.push(entry);
   }
-  return { preference: preference.length ? preference : DEFAULT_PREFERENCE, models, ignored };
+  return { preference: preference.length ? preference : DEFAULT_PREFERENCE, models, ignored, fixes: [...fixes] };
 }
 
 function tomlInline(v: unknown): string {

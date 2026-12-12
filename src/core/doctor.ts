@@ -187,7 +187,7 @@ export async function doctor(opts: DoctorOpts = {}): Promise<DoctorReport> {
   else if (tomlError !== null) modelsConfigCheck = warn("models-config", `${mp} is not valid TOML: ${tomlError}`, `fix the TOML in ${mp}, and spell each table [[model]]   or   jarvis config preset <name>`);
   else if (routerError !== null || modelValueError !== null) modelsConfigCheck = warn("models-config", `${mp}: ${routerError ?? modelValueError}`, `fix that entry in ${mp}   or   jarvis config preset <name>`);
   else if (parsedModels?.ignored.length) {
-    modelsConfigCheck = warn("models-config", `${mp}: ignored ${parsedModels.ignored.join(", ")}`, `spell each table [[model]] and give it a provider and id, with provider local, copilot or openai-compat, in ${mp}   or   jarvis config preset <name>`);
+    modelsConfigCheck = warn("models-config", `${mp}: ignored ${parsedModels.ignored.join(", ")}`, `${parsedModels.fixes.join("; ")}, in ${mp}   or   jarvis config preset <name>`);
   } else modelsConfigCheck = ok("models-config", false, mp);
   checks.push(modelsConfigCheck);
   if (routerError !== null) {

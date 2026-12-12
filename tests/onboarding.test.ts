@@ -232,6 +232,28 @@ describe("doctor", () => {
       if (c.preference !== undefined) expect(parsed.preference, c.name).toEqual(c.preference);
     }
   });
+  test("doctor's models-config fix line names the allowed values for a dropped value (jv-0lj)", async () => {
+    const mp = join(home, "models.toml");
+    const tasks = "tag, summary, entities, edge-judge, cleanup or synthesis";
+    const entry = '[[model]]\nprovider = "copilot"\nid = "m"\n';
+    const quality = "set quality to cheap, standard or high";
+    const preference = "write preference as a list drawn from local, copilot and openai-compat";
+    const structural = "spell each table [[model]] and give it a provider and id, with provider local, copilot or openai-compat";
+    for (const [text, fixes] of [
+      [`${entry}quality = "excellent"\n`, quality],
+      [`${entry}bestFor = ["not-a-task", "nor-this"]\n`, `list only ${tasks} in bestFor`],
+      ['preference = ["local", "elsewhere"]\n', preference],
+      ['preference = "local"\n', preference],
+      [`${entry}reasoningEffortByTask = { not-a-task = "low" }\n`, `key reasoningEffortByTask only by ${tasks}`],
+      [`preference = "local"\n${entry}quality = "excellent"\n${entry}quality = "best"\n[[model]]\n`, `${preference}; ${quality}; ${structural}`],
+      ["[[model]]\n", structural],
+    ] as const) {
+      writeFileSync(mp, text);
+      const r = await doctor({ coreOnly: true, which: (b) => `/bin/${b}` });
+      const check = r.checks.find((c) => c.name === "models-config")!;
+      expect(check.fix, text).toBe(`${fixes}, in ${mp}   or   jarvis config preset <name>`);
+    }
+  });
   test("a models.toml doctor cannot read is reported in models-config, not thrown (jv-3ah)", async () => {
     const mp = join(home, "models.toml");
     // The real router reads models.toml, as `jarvis doctor` does; every file here fails before any provider is probed.
