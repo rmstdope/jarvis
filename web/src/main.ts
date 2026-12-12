@@ -78,7 +78,12 @@ function ensureView(key: string): DocView {
     scroller: docHost,
     askAbout: (scope, title) => chat.askAbout(scope, title),
     close: () => closeTab(key),
-    loaded: (title, kind) => { tabs.setTitle(key, title, kind); strip.draw(tabs.list(), tabs.shown()); },
+    loaded: (title, kind) => {
+      if (views.get(key) !== v) return; // a page that was dropped read what was true before
+      tabs.setTitle(key, title, kind);
+      chat.learnTitle({ type: t.type, id: t.id }, title);
+      drawStrip(tabs.shown());
+    },
     inApp,
   });
   views.set(key, v);
@@ -93,11 +98,15 @@ function dropView(key: string): void {
   v?.el.remove();
   views.delete(key);
 }
-/** An open document got a new title elsewhere: its tab reads it now and its page is drawn afresh (jv-maq). */
-function retitleTab(ref: DocRef, title: string): void {
+/** Draw the tab strip. Each tab reads the title the conversation holds, and keeps it for when that conversation is gone (jv-tff). */
+function drawStrip(active: string | null): void {
+  for (const t of tabs.list()) tabs.setTitle(t.key, chat.titleOf(t, t.title));
+  strip.draw(tabs.list(), active);
+}
+/** An open document changed elsewhere (a rename): its page is drawn afresh (jv-maq). */
+function redrawDoc(ref: DocRef): void {
   const key = tabKey(ref);
   if (!tabs.has(key)) return;
-  tabs.setTitle(key, title);
   dropView(key);
   syncView();
 }
@@ -128,7 +137,7 @@ function syncView(focusDoc = false): void {
     shell.setActive(r.name);
     shell.setChatDot(chat.hasConversation());
   }
-  strip.draw(tabs.list(), key ?? (onChat ? "chat" : null));
+  drawStrip(key ?? (onChat ? "chat" : null));
   chat.redraw();
 }
 /** Open a document as a tab: shown now (a click) or quietly with a dot (the agent). */
@@ -227,7 +236,7 @@ export function mountApp(root: HTMLElement): void {
     openQuietly: (ref, title, kind) => openDoc(ref, title, kind, false),
     // An open tab keeps the title its page gave it; the chat's words only name a new one (jv-oh8).
     showDoc: (ref, title, kind) => { const had = tabs.list().find((t) => t.key === tabKey(ref)); openDoc(ref, had?.title ?? title, had?.kind ?? kind, true); },
-    renamed: (ref, title) => retitleTab(ref, title),
+    renamed: (ref) => redrawDoc(ref),
     shownKey: () => tabs.shown(),
   });
   docHost = h("div", { class: "jv-doc-host", hidden: "" });

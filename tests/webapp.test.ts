@@ -150,6 +150,7 @@ describe("keyboard", () => {
 
 describe("sync", () => {
   const syncOk = { committed: 1, committedEnriched: 0, pulled: true, pushed: true, conflicted: [], collisions: [], notes: [], failures: [], remote: true };
+  const note = (kind: string, message: string, extra: Record<string, unknown> = {}) => ({ kind, message, ...extra });
   test("asks first, reports in a toast, shows the status line, and remembers Do not show again", async () => {
     await boot();
     expect(q(".jv-syncline").textContent).toBe("Not synced yet");
@@ -171,21 +172,24 @@ describe("sync", () => {
   test("a sync's notes and failed model steps become cards; the summary toast stays and nothing is red (jv-5b3)", async () => {
     await boot();
     localStorage.setItem("sb.sync.noconfirm", "1");
-    const reason = 'Model "gpt-4.1" from --model flag is not available.';
-    env.routes.set("POST /api/sync", () => ({ json: { ...syncOk, committed: 7, notes: ["/a/models.toml could not be loaded: x; model steps skipped\nfix: run jarvis doctor, which names the broken entry"], failures: [{ step: "enrich", failed: 7, reason, doctor: true }] } }));
+    env.routes.set("POST /api/sync", () => ({ json: { ...syncOk, committed: 7, notes: [
+      note("models-config", "/a/models.toml could not be loaded: x; model steps skipped", { fix: { before: "run ", command: "jarvis doctor", after: ", which names the broken entry" } }),
+      note("model-step", "enrichment failed for 7 item(s): model was refused", { step: "enrich", fix: { before: "run ", command: "jarvis doctor", after: "" } }),
+    ] } }));
     q(".jv-sync").click();
     await env.tick(30);
     expect(q(".toast").textContent).toBe("Synced: 7 captured, 0 enriched, pulled, pushed");
     expect(q(".toast").classList.contains("error")).toBe(false);
     expect(heads()).toEqual(["AI steps skipped", "Some items weren't enriched"]);
     expect(q(".jv-note p").textContent).toBe("/a/models.toml could not be loaded: x; model steps skipped");
+    expect(q(".jv-fix").textContent).toBe("Fix: run jarvis doctor, which names the broken entry Copy");
     expect(q(".jv-syncline").textContent).toBe("Synced just now · 2 notes");
     expect(q(".jv-syncline").classList.contains("jv-err")).toBe(false);
   });
   test("cards survive a reload until closed; a later sync replaces them, a clean one clears them (jv-5b3)", async () => {
     await boot();
     localStorage.setItem("sb.sync.noconfirm", "1");
-    env.routes.set("POST /api/sync", () => ({ json: { ...syncOk, notes: ["push failed: nope"] } }));
+    env.routes.set("POST /api/sync", () => ({ json: { ...syncOk, notes: [note("push", "push failed: nope")] } }));
     q(".jv-sync").click();
     await env.tick(30);
     expect(heads()).toEqual(["Couldn't share your work"]);
@@ -194,7 +198,7 @@ describe("sync", () => {
     await boot("", stored); // the reload
     expect(heads()).toEqual(["Couldn't share your work"]);
     expect(q(".jv-syncline").textContent).toBe("Synced just now · 1 note");
-    env.routes.set("POST /api/sync", () => ({ json: { ...syncOk, notes: ["pull failed (x); continuing local-only"] } }));
+    env.routes.set("POST /api/sync", () => ({ json: { ...syncOk, notes: [note("pull", "pull failed (x); continuing local-only")] } }));
     q(".jv-sync").click();
     await env.tick(30);
     expect(heads()).toEqual(["Couldn't get teammates' changes"]);
@@ -211,7 +215,7 @@ describe("sync", () => {
   test("closing a card is remembered across a reload (jv-5b3)", async () => {
     await boot();
     localStorage.setItem("sb.sync.noconfirm", "1");
-    env.routes.set("POST /api/sync", () => ({ json: { ...syncOk, notes: ["push failed: a", "pull failed (b); continuing local-only"] } }));
+    env.routes.set("POST /api/sync", () => ({ json: { ...syncOk, notes: [note("push", "push failed: a"), note("pull", "pull failed (b); continuing local-only")] } }));
     q(".jv-sync").click();
     await env.tick(30);
     q(".jv-note-x").click();
@@ -223,10 +227,10 @@ describe("sync", () => {
   test("a stopped or failed sync adds no cards and leaves the old ones (jv-5b3)", async () => {
     await boot();
     localStorage.setItem("sb.sync.noconfirm", "1");
-    env.routes.set("POST /api/sync", () => ({ json: { ...syncOk, notes: ["push failed: a"] } }));
+    env.routes.set("POST /api/sync", () => ({ json: { ...syncOk, notes: [note("push", "push failed: a")] } }));
     q(".jv-sync").click();
     await env.tick(30);
-    env.routes.set("POST /api/sync", () => ({ json: { ...syncOk, conflicted: ["a.md"], notes: ["merge conflict: resolve"] } }));
+    env.routes.set("POST /api/sync", () => ({ json: { ...syncOk, conflicted: ["a.md"], notes: [note("pull", "merge conflict: resolve")] } }));
     q(".jv-sync").click();
     await env.tick(30);
     expect(q(".toast").textContent).toBe("Sync stopped: resolve 1 merge conflict(s).");

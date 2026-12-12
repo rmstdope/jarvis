@@ -212,6 +212,13 @@ describe("a chat's rename of its initiative retitles the source pills of its ans
     ];
     let n = 0;
     env.routes.set("POST /api/chat/sessions/S1/messages", () => ({ stream: async (p: (l: unknown) => void) => { turns[n++](p); p({ type: "done" }); } }));
+    const again = async (sourceTitle: string) => {
+      turns.push((p) => { p({ ...source(), title: sourceTitle }); p({ type: "message", text: "More." }); });
+      const input = q(".jv-input") as HTMLTextAreaElement;
+      input.value = "And then?";
+      input.dispatchEvent(new env.win.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }) as unknown as Event);
+      await env.tick(80);
+    };
     await go("#/initiative/IA");
     (qa("button").find((b) => b.textContent === "Ask about this") as HTMLElement).click();
     await env.tick(60);
@@ -221,7 +228,7 @@ describe("a chat's rename of its initiative retitles the source pills of its ans
       input.dispatchEvent(new env.win.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }) as unknown as Event);
       await env.tick(80);
     }
-    return { setTitle: (t: string) => { title = t; }, change };
+    return { setTitle: (t: string) => { title = t; }, change, again };
   }
   const pills = () => qa('.jv-chips a[href="#/initiative/IA"]').map((a) => a.textContent);
   const card = () => text(".jv-docard-t");
@@ -230,8 +237,24 @@ describe("a chat's rename of its initiative retitles the source pills of its ans
     expect(pills()).toEqual(["Mjukvaruprinciper", "Mjukvaruprinciper"]);
     expect(card()).toBe("Mjukvaruprinciper");
     expect(q('.jv-chips a[href="#/item/N1"]').textContent).toBe("Software Principles notes");
-    const saved = JSON.parse(localStorage.getItem("jv.chat")!) as { messages: { sources?: { docId: string; title: string }[] }[] };
-    expect(saved.messages.flatMap((m) => m.sources ?? []).filter((s) => s.docId === "IA").map((s) => s.title)).toEqual(["Mjukvaruprinciper", "Mjukvaruprinciper"]);
+  });
+  test("the title is held once, by id: the pills' stored words are not patched (jv-tff)", async () => {
+    await twoTurns();
+    const saved = JSON.parse(localStorage.getItem("jv.chat")!) as { titles: Record<string, string>; messages: { sources?: { docId: string; title: string }[] }[] };
+    expect(saved.titles).toEqual({ IA: "Mjukvaruprinciper" });
+    expect(saved.messages.flatMap((m) => m.sources ?? []).filter((s) => s.docId === "IA").map((s) => s.title)).toEqual(["Software Principles", "Software Principles"]);
+  });
+  test("a source still carrying a name a rename left behind does not bring it back (jv-tff)", async () => {
+    const r = await twoTurns();
+    await r.again("Software Principles"); // a session whose first answer was stopped sends the title it started with
+    expect(pills()).toEqual(["Mjukvaruprinciper", "Mjukvaruprinciper", "Mjukvaruprinciper"]);
+    expect([card(), text(".jv-attach-t")]).toEqual(["Mjukvaruprinciper", "◎ Mjukvaruprinciper"]);
+  });
+  test("a source carrying a name the chat has not seen is newer, and every place reads it (jv-tff)", async () => {
+    const r = await twoTurns();
+    await r.again("Principles"); // renamed outside the chat
+    expect(pills()).toEqual(["Principles", "Principles", "Principles"]);
+    expect([card(), text(".jv-attach-t")]).toEqual(["Principles", "◎ Principles"]);
   });
   test("undoing the rename puts the old title back on the pills and the card", async () => {
     const r = await twoTurns();
@@ -241,6 +264,71 @@ describe("a chat's rename of its initiative retitles the source pills of its ans
     await env.tick(80);
     expect(pills()).toEqual(["Software Principles", "Software Principles"]);
     expect(card()).toBe("Software Principles");
+  });
+});
+
+describe("the initiative's tab reads the title the conversation holds (jv-tff)", () => {
+  /** An initiative chat whose answer renames "A" to "B" while another tab than the initiative's is shown. */
+  async function renamedInTheBackground() {
+    await boot("#/chat");
+    const srv = { title: "A", slow: null as null | Promise<void> };
+    env.routes.set("GET /api/initiative/IA", async () => {
+      const title = srv.title; // what the server held when it was asked
+      await srv.slow;
+      return { json: { initiative: { id: "IA", title, owner: "anna", status: "open", done: 0, total: 0, created_at: "2026-02-02T00:00:00Z", goal: "g" }, tasks: [], through: { total: 0, items: [] }, direct: { total: 0, items: [] } } };
+    });
+    env.routes.set("GET /api/initiative/IA/suggest", () => ({ json: { model: true, suggestions: [] } }));
+    env.routes.set("POST /api/chat/sessions", () => ({ json: { sessionId: "S1" } }));
+    const change = { id: "ch1", turn: "t1", kind: "initiative.title", ok: true, items: [{ id: "IA", title: "B", kind: "initiative" }], detail: { from: "A", to: "B" }, undone: false, undoable: true };
+    env.routes.set("POST /api/chat/sessions/S1/messages", () => ({ stream: async (p: (l: unknown) => void) => { p({ type: "source", docId: "IA", title: srv.title, source: "initiative" }); srv.title = "B"; p({ type: "change", change }); p({ type: "message", text: "Renamed." }); p({ type: "done" }); } }));
+    await go("#/initiative/IA");
+    (qa("button").find((b) => b.textContent === "Ask about this") as HTMLElement).click();
+    await env.tick(60);
+    const ask = async () => {
+      const input = q(".jv-input") as HTMLTextAreaElement;
+      input.value = "Rename it to B.";
+      input.dispatchEvent(new env.win.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }) as unknown as Event);
+      await env.tick(80);
+    };
+    return { srv, ask };
+  }
+  const tab = () => q('.jv-tab[data-key="initiative:IA"]');
+  const tabTitle = () => tab().querySelector(".jv-tab-t")!.textContent;
+  test("the tab keeps the new title once the chat that renamed it is gone", async () => {
+    const r = await renamedInTheBackground();
+    await r.ask();
+    (qa("button").find((b) => b.getAttribute("title")?.startsWith("New chat")) as HTMLElement).click();
+    await env.tick(40);
+    (qa(".modal button").find((b) => b.textContent === "New chat") as HTMLElement).click();
+    await env.tick(60);
+    expect(tabTitle()).toBe("B");
+  });
+  test("a newer title read by the initiative's page reaches the chip and the tab", async () => {
+    const r = await renamedInTheBackground();
+    await r.ask();
+    r.srv.title = "C"; // renamed outside the chat
+    tab().click();
+    await env.tick(60);
+    expect(tabTitle()).toBe("C");
+    q('.jv-tab[data-key="chat"]').click();
+    await env.tick(60);
+    expect(text(".jv-attach-t")).toBe("◎ C");
+    expect(text('.jv-chips a[href="#/initiative/IA"]')).toBe("C");
+  });
+  test("a page asked before the rename that answers after it does not bring the old title back", async () => {
+    const r = await renamedInTheBackground();
+    let answer!: () => void;
+    r.srv.slow = new Promise<void>((done) => { answer = done; });
+    (tab().querySelector(".jv-tab-x") as HTMLElement).click();
+    await go("#/initiative/IA"); // the page is asked while the title is still A, and does not answer yet
+    q('.jv-tab[data-key="chat"]').click();
+    await env.tick(40);
+    r.srv.slow = null;
+    await r.ask();
+    answer();
+    await env.tick(60);
+    expect(tabTitle()).toBe("B");
+    expect(text(".jv-attach-t")).toBe("◎ B");
   });
 });
 
@@ -297,11 +385,11 @@ describe("Undo after a chat renamed its initiative more than once (jv-maq review
     srv.title = "D"; // renamed outside the chat; the tab learns it when it is next drawn
     await undo('.jv-tab[data-key="initiative:IA"]');
     await undo('.jv-tab[data-key="chat"]');
-    expect(labels()).toEqual(["◎ B", "D"]);
+    expect(labels()).toEqual(["◎ D", "D"]); // one title: what the page read is what the chip shows (jv-tff)
     const fetches = () => env.calls.filter((c) => c.method === "GET" && c.path === "/api/initiative/IA").length;
     const before = fetches();
     await undo('[data-undo="ch3"]');
-    expect(labels()).toEqual(["◎ B", "D"]);
+    expect(labels()).toEqual(["◎ D", "D"]);
     expect(fetches()).toBe(before); // the tab was not drawn again
   });
 });
@@ -330,7 +418,7 @@ describe("a chat's rename of its initiative rewrites earlier answers' inline men
   type Row = { id: string; turn: string; kind: string; ok: boolean; items: { id: string; title: string; kind: string }[]; detail: { from: string; to: string }; undone: boolean; undoable: boolean };
   const row = (id: string, from: string, to: string, o: Partial<Row> = {}): Row => ({ id, turn: `t-${id}`, kind: "initiative.title", ok: true, items: [{ id: "IA", title: to, kind: "initiative" }], detail: { from, to }, undone: false, undoable: true, ...o });
   /** A chat on "Software Principles" whose turns are scripted: each is the answer text plus the rename (if any) it makes. */
-  async function chat(turns: { text: string; rename?: Row; first?: string }[]) {
+  async function chat(turns: { text: string; rename?: Row; first?: string; fail?: boolean }[]) {
     await boot("#/chat", { list: [INI({ title: "Software Principles" })] });
     const srv = { title: "Software Principles", log: [] as Row[] };
     env.routes.set("GET /api/initiative/IA", () => ({ json: { initiative: { id: "IA", title: srv.title, owner: "anna", status: "open", done: 0, total: 0, created_at: "2026-02-02T00:00:00Z", goal: "g" }, tasks: [], through: { total: 0, items: [] }, direct: { total: 0, items: [] } } }));
@@ -342,12 +430,15 @@ describe("a chat's rename of its initiative rewrites earlier answers' inline men
       p({ type: "source", docId: "IA", title: srv.title, source: "initiative" });
       if (t.first) p({ type: "message", text: t.first }); // text said before the rename
       if (t.rename) { srv.log.push(t.rename); srv.title = t.rename.detail.to; p({ type: "change", change: { ...t.rename } }); }
-      p({ type: "message", text: t.text }); p({ type: "done" });
+      p({ type: "message", text: t.text });
+      if (t.fail) p({ type: "error", error: "boom" });
+      p({ type: "done" });
     } }));
     await go("#/initiative/IA");
     (qa("button").find((b) => b.textContent === "Ask about this") as HTMLElement).click();
     await env.tick(60);
-    for (let i = 0; i < turns.length; i++) {
+    const typed = turns.some((t) => t.fail) ? turns.length - 1 : turns.length; // the last turn answers the retry
+    for (let i = 0; i < typed; i++) {
       const input = q(".jv-input") as HTMLTextAreaElement;
       input.value = `q${i}`;
       input.dispatchEvent(new env.win.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }) as unknown as Event);
@@ -373,35 +464,41 @@ describe("a chat's rename of its initiative rewrites earlier answers' inline men
 
   test("an earlier answer's mention of the old name reads the new one; the renaming answer keeps its own words", async () => {
     await chat([{ text: `See ${link("Software Principles")}.` }, { text: `Renamed ${link("Software Principles")}.`, rename: R1 }]);
-    expect(saved()).toEqual([`See ${link("Mjukvaruprinciper")}.`, `Renamed ${link("Software Principles")}.`]);
     expect(mentions()).toEqual(["Mjukvaruprinciper", "Software Principles"]);
+    expect(saved()).toEqual([`See ${link("Software Principles")}.`, `Renamed ${link("Software Principles")}.`]); // the stored words are not patched (jv-tff)
   });
   test("the renaming answer (text said before the rename) and a later answer keep their words, through the rename and its Undo", async () => {
     const c = await chat([{ text: "", first: `Before ${link("Software Principles")}. `, rename: R1 }, { text: `Later ${link("Mjukvaruprinciper")}.` }]);
-    expect(saved()).toEqual([`Before ${link("Software Principles")}. `, `Later ${link("Mjukvaruprinciper")}.`]);
+    expect(mentions()).toEqual(["Software Principles", "Mjukvaruprinciper"]);
     await c.undo("ch1");
-    expect(saved()).toEqual([`Before ${link("Software Principles")}. `, `Later ${link("Mjukvaruprinciper")}.`]);
+    expect(mentions()).toEqual(["Software Principles", "Mjukvaruprinciper"]);
   });
   test("a new title containing ] leaves the mentions alone", async () => {
     await chat([{ text: `See ${link("Software Principles")}.` }, { text: "Renamed.", rename: row("ch1", "Software Principles", "Principles [v2]") }]);
-    expect(saved()[0]).toBe(`See ${link("Software Principles")}.`);
+    expect(mentions()).toEqual(["Software Principles"]);
   });
   test("the match ignores capitals and spaces; own-words mentions, other initiatives and plain text stay", async () => {
     await chat([{ text: `${link(" software principles ")}, ${link("the principles initiative")}, ${link("Software Principles", "IB")}, Software Principles` }, { text: "Renamed.", rename: R1 }]);
-    expect(saved()[0]).toBe(`${link("Mjukvaruprinciper")}, ${link("the principles initiative")}, ${link("Software Principles", "IB")}, Software Principles`);
+    expect(mentions()).toEqual(["Mjukvaruprinciper", "the principles initiative"]); // IB is no initiative that exists: plain words
+    expect(qa(".jv-answer")[0].textContent!.trim()).toBe("Mjukvaruprinciper, the principles initiative, Software Principles, Software Principles");
   });
   test("Undo puts the old name back in those mentions", async () => {
     const c = await chat([{ text: `See ${link("Software Principles")}.` }, { text: "Renamed.", rename: R1 }]);
-    expect(saved()[0]).toBe(`See ${link("Mjukvaruprinciper")}.`);
+    expect(mentions()).toEqual(["Mjukvaruprinciper"]);
     await c.undo("ch1");
-    expect(saved()[0]).toBe(`See ${link("Software Principles")}.`);
     expect(mentions()).toEqual(["Software Principles"]);
   });
   test("two renames then one Undo: the mentions read the first rename's name", async () => {
     const c = await chat([{ text: `See ${link("Software Principles")}.` }, { text: "One.", rename: R1 }, { text: "Two.", rename: row("ch2", "Mjukvaruprinciper", "Principer") }]);
-    expect(saved()[0]).toBe(`See ${link("Principer")}.`);
+    expect(mentions()).toEqual(["Principer"]);
     await c.undo("ch2");
-    expect(saved()[0]).toBe(`See ${link("Mjukvaruprinciper")}.`);
+    expect(mentions()).toEqual(["Mjukvaruprinciper"]);
+  });
+  test("trying a failed renaming answer again keeps the earlier mentions on the new name (jv-tff)", async () => {
+    await chat([{ text: `See ${link("Software Principles")}.` }, { text: "Renamed.", rename: R1, fail: true }, { text: "Done." }]);
+    (q(".jv-retry") as HTMLElement).click();
+    await env.tick(80);
+    expect(mentions()).toEqual(["Mjukvaruprinciper"]);
   });
   test("a reopened chat shows the current name in the mention and the pill", async () => {
     await chat([{ text: `See ${link("Software Principles")}.` }, { text: "Renamed.", rename: R1 }]);

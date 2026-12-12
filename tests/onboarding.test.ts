@@ -8,9 +8,10 @@ import { setRouterForTests } from "../src/providers/index.ts";
 import { parseCopilotModelCatalog, readCopilotModelCatalog } from "../src/providers/copilot.ts";
 import { doctor, checkSqliteVec, checkJarvisCommand, formatDoctor } from "../src/core/doctor.ts";
 import { setEmbedderForTests } from "../src/core/embed.ts";
+import { ChatHttpError } from "../src/providers/openaiCompat.ts";
 import { EMBEDDING_DIMS, OMLX_EMBED_MODEL, OMLX_URL, OLLAMA_EMBED_MODEL } from "../src/core/constants.ts";
 import { init } from "../src/core/init.ts";
-import { loadConfig, resetConfigCache } from "../src/core/config.ts";
+import { loadConfig, resetConfigCache, saveConfig } from "../src/core/config.ts";
 import { ingest } from "../src/core/ingest.ts";
 import type { SlidecraftStatus } from "../src/core/presentations.ts";
 import { stepFailure } from "../src/core/sync.ts";
@@ -413,6 +414,37 @@ describe("doctor: a Copilot model id the account refuses (jv-5el)", () => {
     expect(r.checks.find((x) => x.name === "models-tasks")).toBeUndefined();
   });
 
+  test("a chatModel missing from the Copilot catalog fails even with no Copilot models.toml entries", async () => {
+    saveConfig({ chatModel: "gpt-4.1" });
+    setRouterForTests(await copilotRouter([]));
+    const r = await doctor({ coreOnly: true, which: (b) => `/bin/${b}`, copilotCatalog: async () => ["gpt-5-mini"] });
+    const c = r.checks.find((x) => x.name === "copilot-model");
+    expect(c).toMatchObject({ status: "fail", detail: 'the Copilot CLI does not offer model "gpt-4.1"' });
+    expect(c!.fix).toBe("jarvis config set-chat-model default");
+  });
+
+  test("a refused JARVIS_CHAT_MODEL is fixed by unsetting it, since it overrides config", async () => {
+    const before = process.env.JARVIS_CHAT_MODEL;
+    process.env.JARVIS_CHAT_MODEL = "gpt-4.1";
+    try {
+      setRouterForTests(await copilotRouter([]));
+      const r = await doctor({ coreOnly: true, which: (b) => `/bin/${b}`, copilotCatalog: async () => ["gpt-5-mini"] });
+      expect(r.checks.find((x) => x.name === "copilot-model")!.fix).toBe("unset JARVIS_CHAT_MODEL");
+    } finally {
+      if (before === undefined) delete process.env.JARVIS_CHAT_MODEL;
+      else process.env.JARVIS_CHAT_MODEL = before;
+    }
+  });
+
+  test("a refused models.toml id and a refused chatModel each get a fix, both needed", async () => {
+    saveConfig({ chatModel: "gpt-4.1-mini" });
+    setRouterForTests(await copilotRouter(["gpt-4.1"]));
+    const r = await doctor({ coreOnly: true, which: (b) => `/bin/${b}`, copilotCatalog: async () => ["gpt-5-mini"] });
+    const c = r.checks.find((x) => x.name === "copilot-model")!;
+    expect(c.detail).toBe('the Copilot CLI does not offer model "gpt-4.1", "gpt-4.1-mini"');
+    expect(c.fix).toMatch(/^set id = "default" for gpt-4\.1 in .+   or   jarvis config preset <name>   and   jarvis config set-chat-model default$/);
+  });
+
   test("beside an offered id, only the refused one is failed and the offered one is listed", async () => {
     setRouterForTests(await copilotRouter(["gpt-4.1", "gpt-5-mini"]));
     const r = await doctor({ coreOnly: true, which: (b) => `/bin/${b}`, copilotCatalog: async () => ["gpt-5-mini"] });
@@ -490,7 +522,7 @@ describe("doctor: an openai-compat model id the server refuses (jv-6sk)", () => 
     setRouterForTests(await compatRouter(["gone"]));
     const r = await doctor({ coreOnly: true, which: (b) => `/bin/${b}` });
     expect(r.checks.find((x) => x.name === "openai-model")).toMatchObject({ status: "fail", detail: 'the server refuses model "gone": The model `gone` does not exist or you do not have access to it.' });
-    expect(stepFailure("enrich", 1, "openai-compat chat failed (404): The model `gone` does not exist or you do not have access to it.").doctor).toBe(true);
+    expect(stepFailure("enrich", 1, new ChatHttpError(404, "The model `gone` does not exist or you do not have access to it.", "openai-compat")).doctor).toBe(true);
   });
 
   test("a server error or a timeout is a warning, not a refused id, and the model stays available", async () => {
