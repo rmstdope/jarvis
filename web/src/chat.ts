@@ -129,6 +129,8 @@ export function createChat(opts: { navigate: (hash: string) => void; onChange?: 
   const titleOf = (ref: DocRef, stored: string): string => (ref.type === "initiative" ? conv.titles?.[ref.id] ?? stored : stored);
   /** Hold `title` as what the document is called now, when it is an initiative. */
   const hold = (ref: DocRef, title: string): void => { if (ref.type === "initiative") (conv.titles ??= {})[ref.id] = title; };
+  /** True when a rename of this conversation has had `title` as a name of the document: a source may still be carrying it. */
+  const namedBefore = (ref: DocRef, title: string): boolean => ref.type === "initiative" && conv.messages.flatMap((m) => [...(m.changes ?? []), ...(m.dropped ?? [])]).some((c) => isTitleChange(c) && c.items[0].id === ref.id && (c.detail?.from === title || c.detail?.to === title));
   const attachedTitle = (): string => titleOf({ type: conv.scope.type === "initiative" ? "initiative" : "item", id: conv.attached!.id }, conv.attached!.title);
 
   const el = h("section", { class: "jv-chat" });
@@ -467,7 +469,9 @@ export function createChat(opts: { navigate: (hash: string) => void; onChange?: 
           if (e.title) hold(ref, e.title);
           if (!(a.cards ??= []).some((c) => c.id === ref.id && c.type === ref.type)) { a.cards.push({ ...ref, title, kind }); opts.openQuietly?.(ref, title, kind); }
         } else if (e.type === "source" && e.docId && !a.sources!.some((s) => s.docId === e.docId)) {
-          if (e.title) hold(docRefFor(e.source ?? "note", e.docId), e.title); // sources arrive before the turn's changes, so this never undoes a rename
+          // A session whose first turn was stopped sends the title it started with again: a name already renamed away is not news.
+          const ref = docRefFor(e.source ?? "note", e.docId);
+          if (e.title && !namedBefore(ref, e.title)) hold(ref, e.title);
           a.sources!.push({ docId: e.docId, title: e.title ?? e.docId, source: e.source, detail: e.detail });
         }
         else if (e.type === "error") a.status = "failed";

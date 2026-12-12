@@ -212,6 +212,13 @@ describe("a chat's rename of its initiative retitles the source pills of its ans
     ];
     let n = 0;
     env.routes.set("POST /api/chat/sessions/S1/messages", () => ({ stream: async (p: (l: unknown) => void) => { turns[n++](p); p({ type: "done" }); } }));
+    const again = async (sourceTitle: string) => {
+      turns.push((p) => { p({ ...source(), title: sourceTitle }); p({ type: "message", text: "More." }); });
+      const input = q(".jv-input") as HTMLTextAreaElement;
+      input.value = "And then?";
+      input.dispatchEvent(new env.win.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }) as unknown as Event);
+      await env.tick(80);
+    };
     await go("#/initiative/IA");
     (qa("button").find((b) => b.textContent === "Ask about this") as HTMLElement).click();
     await env.tick(60);
@@ -221,7 +228,7 @@ describe("a chat's rename of its initiative retitles the source pills of its ans
       input.dispatchEvent(new env.win.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }) as unknown as Event);
       await env.tick(80);
     }
-    return { setTitle: (t: string) => { title = t; }, change };
+    return { setTitle: (t: string) => { title = t; }, change, again };
   }
   const pills = () => qa('.jv-chips a[href="#/initiative/IA"]').map((a) => a.textContent);
   const card = () => text(".jv-docard-t");
@@ -236,6 +243,18 @@ describe("a chat's rename of its initiative retitles the source pills of its ans
     const saved = JSON.parse(localStorage.getItem("jv.chat")!) as { titles: Record<string, string>; messages: { sources?: { docId: string; title: string }[] }[] };
     expect(saved.titles).toEqual({ IA: "Mjukvaruprinciper" });
     expect(saved.messages.flatMap((m) => m.sources ?? []).filter((s) => s.docId === "IA").map((s) => s.title)).toEqual(["Software Principles", "Software Principles"]);
+  });
+  test("a source still carrying a name a rename left behind does not bring it back (jv-tff)", async () => {
+    const r = await twoTurns();
+    await r.again("Software Principles"); // a session whose first answer was stopped sends the title it started with
+    expect(pills()).toEqual(["Mjukvaruprinciper", "Mjukvaruprinciper", "Mjukvaruprinciper"]);
+    expect([card(), text(".jv-attach-t")]).toEqual(["Mjukvaruprinciper", "◎ Mjukvaruprinciper"]);
+  });
+  test("a source carrying a name the chat has not seen is newer, and every place reads it (jv-tff)", async () => {
+    const r = await twoTurns();
+    await r.again("Principles"); // renamed outside the chat
+    expect(pills()).toEqual(["Principles", "Principles", "Principles"]);
+    expect([card(), text(".jv-attach-t")]).toEqual(["Principles", "◎ Principles"]);
   });
   test("undoing the rename puts the old title back on the pills and the card", async () => {
     const r = await twoTurns();
@@ -261,7 +280,7 @@ describe("the initiative's tab reads the title the conversation holds (jv-tff)",
     env.routes.set("GET /api/initiative/IA/suggest", () => ({ json: { model: true, suggestions: [] } }));
     env.routes.set("POST /api/chat/sessions", () => ({ json: { sessionId: "S1" } }));
     const change = { id: "ch1", turn: "t1", kind: "initiative.title", ok: true, items: [{ id: "IA", title: "B", kind: "initiative" }], detail: { from: "A", to: "B" }, undone: false, undoable: true };
-    env.routes.set("POST /api/chat/sessions/S1/messages", () => ({ stream: async (p: (l: unknown) => void) => { srv.title = "B"; p({ type: "change", change }); p({ type: "message", text: "Renamed." }); p({ type: "done" }); } }));
+    env.routes.set("POST /api/chat/sessions/S1/messages", () => ({ stream: async (p: (l: unknown) => void) => { p({ type: "source", docId: "IA", title: srv.title, source: "initiative" }); srv.title = "B"; p({ type: "change", change }); p({ type: "message", text: "Renamed." }); p({ type: "done" }); } }));
     await go("#/initiative/IA");
     (qa("button").find((b) => b.textContent === "Ask about this") as HTMLElement).click();
     await env.tick(60);
@@ -294,6 +313,7 @@ describe("the initiative's tab reads the title the conversation holds (jv-tff)",
     q('.jv-tab[data-key="chat"]').click();
     await env.tick(60);
     expect(text(".jv-attach-t")).toBe("◎ C");
+    expect(text('.jv-chips a[href="#/initiative/IA"]')).toBe("C");
   });
   test("a page asked before the rename that answers after it does not bring the old title back", async () => {
     const r = await renamedInTheBackground();
