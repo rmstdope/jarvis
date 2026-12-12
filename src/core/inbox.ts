@@ -1,8 +1,8 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { homedir, hostname } from "node:os";
+import { hostname } from "node:os";
 import { extname, join } from "node:path";
 import { ulid } from "ulid";
-import { loadConfig } from "./config.ts";
+import { configHome, loadConfig } from "./config.ts";
 import { INBOX_SETTLE_MS } from "./constants.ts";
 import { cleanup } from "./cleanup.ts";
 import { ingest } from "./ingest.ts";
@@ -43,8 +43,9 @@ export interface ScanOpts {
   log?: (s: string) => void;
 }
 
+/** inbox = explicit → JARVIS_INBOX → config inboxDir → `inbox` under the config home (`JARVIS_HOME`, else `~/.jarvis`) */
 export function resolveInboxDir(explicit?: string): string {
-  return explicit ?? process.env.JARVIS_INBOX ?? loadConfig().inboxDir ?? join(homedir(), ".jarvis", "inbox");
+  return explicit ?? process.env.JARVIS_INBOX ?? loadConfig().inboxDir ?? join(configHome(), "inbox");
 }
 
 interface Classified {

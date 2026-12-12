@@ -15,6 +15,7 @@ import { loadConfig, resetConfigCache, saveConfig } from "../src/core/config.ts"
 import { ingest } from "../src/core/ingest.ts";
 import type { SlidecraftStatus } from "../src/core/presentations.ts";
 import { stepFailure } from "../src/core/sync.ts";
+import { scanInbox } from "../src/core/inbox.ts";
 import { clearEmbedder, tmpDataDir, useFakeEmbedder } from "./helpers.ts";
 
 let t: ReturnType<typeof tmpDataDir>;
@@ -63,6 +64,12 @@ describe("presets", () => {
 });
 
 describe("doctor", () => {
+  test("with nothing configured the inbox is under JARVIS_HOME (jv-6x4)", async () => {
+    const inbox = join(home, "inbox");
+    expect((await scanInbox(t.dir, { dryRun: true })).inbox).toBe(inbox);
+    const check = (await doctor({ which: (b) => `/bin/${b}`, port: 0, slidecraft: async () => ({ status: "not-running" }) })).checks.find((c) => c.name === "inbox")!;
+    expect(check).toMatchObject({ status: "ok", detail: `${inbox} (default)` });
+  });
   test("sqlite-vec check passes here", () => {
     expect(checkSqliteVec().status).toBe("ok");
   });

@@ -9,6 +9,7 @@ import { CHAT_PROBE_TIMEOUT_MS, DEFAULT_PORT, EMBEDDING_DIMS, OMLX_URL, OLLAMA_E
 import { ensureCustomSqlite } from "./db.ts";
 import { getEmbedder } from "./embed.ts";
 import { hasRemote, isWorkTree } from "./git.ts";
+import { resolveInboxDir } from "./inbox.ts";
 import { missingModelsFileFix, ModelsConfigError, ModelsTomlSyntaxError, modelsPath, namedModelsFileMissing, parseModelsToml } from "../providers/models.ts";
 import { getRouter } from "../providers/index.ts";
 import { COPILOT_CLI_DEFAULT, readCopilotModelCatalog } from "../providers/copilot.ts";
@@ -259,7 +260,7 @@ export async function doctor(opts: DoctorOpts = {}): Promise<DoctorReport> {
     }
     const inbox = process.env.JARVIS_INBOX ?? loadConfig().inboxDir;
     if (inbox && dataDir && inbox.startsWith(dataDir)) checks.push(warn("inbox", `inbox ${inbox} is inside the content repo`, "jarvis config set-inbox <path outside the repo>"));
-    else checks.push(ok("inbox", false, inbox ?? "~/.jarvis/inbox (default)"));
+    else checks.push(ok("inbox", false, inbox ?? `${process.env.JARVIS_HOME ? resolveInboxDir() : "~/.jarvis/inbox"} (default)`));
   }
 
   const summary = { ok: 0, warn: 0, fail: 0, skip: 0, healthy: true };
