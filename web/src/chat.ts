@@ -568,6 +568,7 @@ export function createChat(opts: { navigate: (hash: string) => void; onChange?: 
     const id = conv.scope.type === "item" ? conv.scope.ids[0] : undefined;
     if (!id) return;
     const note = await api.chatNote(id).then((r) => r.note, () => null);
+    if (conv.scope.type !== "item" || conv.scope.ids[0] !== id) return; // another chat by now
     held = note ? { id, note } : null;
     render();
   }

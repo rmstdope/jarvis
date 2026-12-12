@@ -1199,6 +1199,21 @@ describe("a chat on a meeting the model may not read (jv-slx)", () => {
     await tick();
     expect(q(".jv-held")).toBeNull();
   });
+  test("an answer about a chat already left does not take this one's note away", async () => {
+    let release!: () => void;
+    const late = new Promise<void>((r) => (release = r));
+    env.routes.set("GET /api/chat/note", async (_b, req) => {
+      if (req.path.includes("id=M1")) await late;
+      return { json: { note: req.path.includes("id=M1") ? null : NOTE } };
+    });
+    const chat = await setup();
+    chat.askAbout({ type: "item", ids: ["M1"] }, "Retro 4 Dec");
+    chat.askAbout({ type: "item", ids: ["M2"] }, "Standup 3 Dec");
+    await tick();
+    release();
+    await tick();
+    expect(q(".jv-held").textContent).toBe(NOTE);
+  });
   test("draws nothing on another item", async () => {
     env.routes.set("GET /api/chat/note", () => ({ json: { note: null } }));
     const chat = await setup();
