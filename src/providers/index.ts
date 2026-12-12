@@ -25,6 +25,7 @@ export function getRouter(): Promise<Router | null> {
   }
   return cached;
 }
+
 /** Why the model steps are skipped: models.toml cannot be loaded. */
 export interface ModelsNote {
   /** The models.toml that could not be loaded. */

@@ -322,9 +322,9 @@ describe("an unloadable models.toml skips the model step and says so (jv-wbj)", 
   let docId: string;
   let initiativeId: string;
   /** The two lines that end a command's output when the file is broken. */
-  const note = (out: string): void => {
+  const note = (out: string, file: string = broken): void => {
     const lines = out.trimEnd().split("\n");
-    expect(lines.at(-2)).toStartWith(`note: ${broken} could not be loaded: `);
+    expect(lines.at(-2)).toStartWith(`note: ${file} could not be loaded: `);
     expect(lines.at(-2)).toEndWith("; model steps skipped");
     expect(lines.at(-1)).toBe(FIX);
     expect(out.match(/^note: /gm)!.length).toBe(1);
@@ -360,15 +360,15 @@ describe("an unloadable models.toml skips the model step and says so (jv-wbj)", 
   });
   test("ask answers without a model, and the note stands in for its own fix line", () => {
     for (const [name, text] of Object.entries({ "broken-toml.toml": '[[models]\nprovider = "local"\n', "bad-effort.toml": '[[model]]\nprovider = "copilot"\nid = "gpt-5"\nreasoningEffort = "huge"\n' })) {
-      broken = join(home, name);
-      writeFileSync(broken, text);
-      const r = withModels(broken, "ask", "focus motor", "--mode", "keyword");
+      const mp = join(home, name);
+      writeFileSync(mp, text);
+      const r = withModels(mp, "ask", "focus motor", "--mode", "keyword");
       expect(r.code).toBe(0);
       expect(r.out).toStartWith("No chat model is available, so J.A.R.V.I.S. skipped the answer; these items match your question.\n\nSources:\n");
       expect(r.out).toContain(`[${docId}] Focus motor meeting`);
       expect(r.out).toContain("\n(model: none)\nnote: ");
       expect(r.out.match(/^fix: /gm)!.length).toBe(1);
-      note(r.out);
+      note(r.out, mp);
     }
   });
   test("summarize keeps its no-model line, adds the note and exits 0; a real failure still exits 1", () => {

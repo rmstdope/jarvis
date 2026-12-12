@@ -143,8 +143,8 @@ config from live detection), probes every entry's availability once in parallel 
 resolves synchronously: quality floor → `bestFor` affinity → provider preference → cheapest sufficient
 quality. `TruncationError` (the output cap was hit) is a deterministic signal, never retried; ENRICH
 falls back once to a summary-only prompt instead. Six shipped presets under `docs/examples/models/`
-cover common hardware, and `jarvis doctor` reports which task kinds resolve to nothing. Callers a
-model is only an extra to take the router from `loadRouter()` (`src/providers/index.ts`): a
+cover common hardware, and `jarvis doctor` reports which task kinds resolve to nothing. Callers for which
+a model is only an extra get the router from `loadRouter()` (`src/providers/index.ts`): a
 `models.toml` that cannot be loaded gives no router and a note naming the file, never a failure.
 
 ### 2.4 The pipeline
