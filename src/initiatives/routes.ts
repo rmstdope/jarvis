@@ -2,7 +2,8 @@ import { route, json, error, body, type ServerContext } from "../http.ts";
 import { withDb } from "../core/db.ts";
 import { readDocFile } from "../core/docs.ts";
 import { closeInitiative, editInitiative, initiativeSuggestions, listInitiatives, reopenInitiative, showInitiative } from "../core/initiatives.ts";
-import { getRouter } from "../providers/index.ts";
+import { loadRouter } from "../providers/index.ts";
+import type { Router } from "../providers/router.ts";
 
 /** The core's "no initiative …" and "… is a task" errors are a missing page, not a server fault. */
 const missing = (e: unknown): boolean => /^no initiative |is a task, not an initiative/.test((e as Error).message ?? "");
@@ -30,8 +31,11 @@ route("GET", "/api/initiative/:id", (_r, _u, p, ctx) => guard(async () => {
   return json({ ...d, initiative: { ...d.initiative, updated_at: fm?.updated_at ?? fm?.created_at } });
 }));
 route("GET", "/api/initiative/:id/suggest", (_r, _u, p, ctx: ServerContext) => guard(async () => {
-  const router = (ctx.router as Awaited<ReturnType<typeof getRouter>> | undefined) ?? (await getRouter());
-  return json(await initiativeSuggestions(ctx.dataDir, p.id, { router }));
+  const given = ctx.router as Router | null | undefined;
+  const { router, note } = given ? { router: given, note: null } : await loadRouter();
+  const r = await initiativeSuggestions(ctx.dataDir, p.id, { router });
+  // `unloadable` names a models.toml that cannot be loaded, so the page can say why nothing is suggested.
+  return json(note ? { ...r, unloadable: note.path } : r);
 }));
 route("POST", "/api/initiative/:id/close", (req, _u, p, ctx) => guard(async () => {
   const b = await body<{ anyway?: boolean; author?: string }>(req);
