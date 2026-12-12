@@ -7,12 +7,20 @@ import type { Router } from "../providers/router.ts";
 
 const SECTIONS = ["## Discussion", "## Decisions", "## Action items"];
 
+/** No synthesis model is available: the summary is skipped, not broken. */
+export class NoSynthesisModelError extends Error {
+  constructor() {
+    super("no synthesis model available for meeting summaries (Tier 0)");
+    this.name = "NoSynthesisModelError";
+  }
+}
+
 /** Ask a synthesis model for Discussion/Decisions/Action items and store it as a meeting-summary briefing. */
 export async function draftMeetingSummary(dataDir: string, router: Router | null, docId: string, opts: { commit?: boolean; author?: string; db?: Database } = {}): Promise<Briefing> {
   const doc = readDocFile(dataDir, docId);
   if (!doc) throw new Error(`doc ${docId} not found`);
   const model = router?.resolve({ kind: "synthesis", minQuality: "high" });
-  if (!model) throw new Error("no synthesis model available for meeting summaries (Tier 0)");
+  if (!model) throw new NoSynthesisModelError();
   let md = (await model.complete(meetingSummaryPrompt(doc.frontmatter.title, doc.body), { maxTokens: MEETING_SUMMARY_MAX_TOKENS })).trim();
   md = md.replace(/^```(?:markdown|md)?\s*/i, "").replace(/```\s*$/, "").trim();
   for (const s of SECTIONS) if (!md.includes(s)) md += `\n\n${s}\n\nNone.`;
