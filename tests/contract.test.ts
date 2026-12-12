@@ -82,6 +82,7 @@ async function seed(dir: string) {
 async function withUnloadableModels<T>(call: () => Promise<T>): Promise<T> {
   const file = join(t.dir, "models.toml");
   writeFileSync(file, "[[model\n");
+  const saved = process.env.JARVIS_MODELS;
   process.env.JARVIS_MODELS = file;
   setRouterForTests(undefined);
   routed = undefined;
@@ -90,6 +91,8 @@ async function withUnloadableModels<T>(call: () => Promise<T>): Promise<T> {
   } finally {
     setRouterForTests(null);
     routed = router;
+    if (saved === undefined) delete process.env.JARVIS_MODELS;
+    else process.env.JARVIS_MODELS = saved;
   }
 }
 
@@ -189,7 +192,7 @@ beforeAll(async () => {
 
 afterAll(() => {
   globalThis.fetch = realFetch;
-  for (const k of ["JARVIS_HOME", "JARVIS_AUTHOR", "JARVIS_MODELS"]) {
+  for (const k of ["JARVIS_HOME", "JARVIS_AUTHOR"]) {
     if (savedEnv[k] === undefined) delete process.env[k];
     else process.env[k] = savedEnv[k];
   }
