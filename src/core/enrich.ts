@@ -119,11 +119,9 @@ export async function enrich(dataDir: string, router: Router | null, opts: Enric
       params.push(opts.onlyAuthor);
     }
     sql += " ORDER BY id";
-    if (opts.limit !== undefined) {
-      sql += " LIMIT ?";
-      params.push(opts.limit);
-    }
-    const pending = (db.query(sql).all(...params) as { id: string }[]).map((r) => r.id);
+    const all = (db.query(sql).all(...params) as { id: string }[]).map((r) => r.id);
+    const limit = opts.limit ?? Infinity;
+    const pending = all.slice(0, limit);
     if (pending.length === 0) return result;
     const model = router?.resolve({ kind: "summary", minQuality: "standard" }) ?? null;
     if (!model) {
@@ -141,11 +139,15 @@ export async function enrich(dataDir: string, router: Router | null, opts: Enric
     const embedder = getEmbedder();
     const resolver = new EntityResolver(dataDir, loadGlossary(dataDir), author, (await embedder.available()) ? embedder : null, db);
     let changed = false;
-    for (const id of pending) {
+    // Documents the model may not read do not count against the limit, or they would fill it on every run.
+    let taken = 0;
+    for (const id of all) {
+      if (taken >= limit) break;
       let doc = readDocFile(dataDir, id);
       if (!doc) {
         result.details.push({ id, status: "failed", reason: "file missing" });
         result.failed++;
+        taken++;
         continue;
       }
       if (!maySendDocumentBodyToModel(dataDir, model, doc.frontmatter.source)) {
@@ -153,6 +155,7 @@ export async function enrich(dataDir: string, router: Router | null, opts: Enric
         result.skipped++;
         continue;
       }
+      taken++;
       try {
         if (!doc.body.trim()) {
           doc.frontmatter.proc_version = ENRICH_TARGET_VERSION;

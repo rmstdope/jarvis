@@ -46,8 +46,8 @@ export async function refine(dataDir: string, router: Router | null, opts: { lim
       maySendDocumentBodyToModel(dataDir, model, r.ssource) && maySendDocumentBodyToModel(dataDir, model, r.dsource),
     );
     if (eligible.length === 0) {
-        res.skipped = "all candidates contain meeting transcripts disallowed for this model";
-        return res;
+      res.skipped = "all candidates contain meeting transcripts disallowed for this model";
+      return res;
     }
     pending = eligible;
     if (opts.limit !== undefined) pending = pending.slice(0, opts.limit);

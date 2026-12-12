@@ -8,7 +8,7 @@ import { search } from "../src/core/search.ts";
 import { withDb } from "../src/core/db.ts";
 import { draftMeetingSummary } from "../src/core/meetingSummary.ts";
 import { scanInbox, classifyFolder, acquireLock, readState } from "../src/core/inbox.ts";
-import { listBriefings } from "../src/briefings/store.ts";
+import { listBriefings, readBriefing } from "../src/briefings/store.ts";
 import { readDocFile } from "../src/core/docs.ts";
 import { handle } from "../src/server.ts";
 import { fakeRouter, noRouter } from "./fakeRouter.ts";
@@ -222,6 +222,22 @@ describe("inbox", () => {
     writeFileSync(join(d, "x.pdf"), "p");
     expect((classifyFolder(d) as { ok: false; reason: string }).reason).toMatch(/unrecognized/);
   });
+  test("a resumed run that writes an allowed summary records it and indexes it", async () => {
+    const inbox = makeInbox();
+    mkdirSync(join(inbox, "later"));
+    writeFileSync(join(inbox, "later", "t.txt"), "plain transcript");
+    old(join(inbox, "later")); old(join(inbox, "later", "t.txt"));
+    await scanInbox(t.dir, { inbox, router: noRouter });
+    expect(readState(join(inbox, "later"))).toMatchObject({ stage: "cleaned" });
+    mkdirSync(join(t.dir, "config"), { recursive: true });
+    writeFileSync(join(t.dir, "config", "team.toml"), "[privacy]\ntranscripts_to_cloud = true\n");
+    const router = fakeRouter(() => "## Discussion\n\nd\n\n## Decisions\n\nNone.\n\n## Action items\n\nNone.");
+    const [r] = (await scanInbox(t.dir, { inbox, router })).results;
+    expect(r).toMatchObject({ slug: "later", status: "archived" });
+    expect(readBriefing(t.dir, r.briefingId!)).toMatchObject({ kind: "meeting-summary", frontmatter: { source_doc: r.docId } });
+    expect(withDb(t.dir, (db) => db.query("SELECT source FROM documents WHERE id = ?").get(r.briefingId!))).toEqual({ source: "briefing" });
+  });
+
   test("full pipeline over settled folders: transcribe → cleanup → summarize → archive; failures isolated; resume", async () => {
     const inbox = makeInbox();
     mkdirSync(join(t.dir, "config"));

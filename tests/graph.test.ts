@@ -89,6 +89,14 @@ describe("enrich", () => {
     expect(localCalls).toBe(1);
     expect(local.enriched).toBe(1);
   });
+  test("--limit counts only documents the model may read, so skipped meetings never stall it", async () => {
+    await ingest(t.dir, { source: "meeting", title: "Transcript", body: "A private transcript", author: "me" });
+    await Bun.sleep(2); // ids are time-ordered: the meeting must sort first
+    const note = await ingest(t.dir, { source: "note", title: "Note", body: "public text", author: "me" });
+    const r = await enrich(t.dir, fakeRouter(() => '{"summary":"s"}'), { limit: 1 });
+    expect(r.enriched).toBe(1);
+    expect(readDocFile(t.dir, note.id)!.frontmatter.summary).toBe("s");
+  });
   test("helpers", () => {
     expect(dedupeTags(["A", "a", "b"])).toEqual(["A", "b"]);
     const pieces = splitPieces("x".repeat(95) + "\n" + "y".repeat(50), 100);

@@ -336,6 +336,10 @@ describe("chat service", () => {
     ]);
     expect(attachmentPrompt.prompt).not.toContain("private attached transcript");
     expect(attachmentPrompt.prompt).toContain("meeting transcript");
+    const { mkdirSync, writeFileSync } = await import("node:fs");
+    mkdirSync(join(t.dir, "config"), { recursive: true });
+    writeFileSync(join(t.dir, "config", "team.toml"), "[privacy]\ntranscripts_to_cloud = true\n");
+    expect(svc.buildPrompt(scoped, "summarize this").prompt).toContain("private meeting transcript");
     await svc.shutdown();
   });
   test("HTTP routes stream NDJSON and map errors", async () => {

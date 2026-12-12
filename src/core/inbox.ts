@@ -185,6 +185,7 @@ export async function scanInbox(dataDir: string, opts: ScanOpts = {}): Promise<{
       if (state.stage === "cleaned") {
         log(`${slug}: summary`);
         const b = await draftMeetingSummary(dataDir, opts.router ?? null, state.docId!, { commit: opts.commit });
+        if (b) touched = true;
         state = b
           ? { ...state, stage: "summarized", briefingId: b.id }
           : { ...state, stage: "summarized" };
