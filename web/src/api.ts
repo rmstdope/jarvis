@@ -8,6 +8,7 @@ export interface Facet { value: string; count: number; }
 export interface Page { offset: number; limit: number; total: number; hasMore: boolean; }
 export interface BrowseResult { added: ItemSummary[]; updated: ItemSummary[]; pagination: { added: Page; updated: Page }; facets: { sources: Facet[]; authors: Facet[]; tags: Facet[] }; }
 export interface BriefingSummary { id: string; title: string; subtitle?: string; createdAt: string; updatedAt: string; kind: string; trail?: string; status?: string; tags?: string[]; author?: string; }
+/** `GET /api/briefing/:id` sends neither `author` nor `tags`, unlike the list. */
 export interface BriefingDetail extends Omit<BriefingSummary, "author" | "tags"> { frontmatter: Record<string, unknown>; tree: unknown[]; toc: { level: number; text: string; slug: string }[] | null; html?: string; }
 export interface Comment { id: string; status: string; author?: string; comment: string; createdAt: string; }
 /** Stable category for a note returned by sync. */

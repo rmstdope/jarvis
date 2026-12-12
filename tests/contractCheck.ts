@@ -38,7 +38,10 @@ function without(value: unknown, path: string[]): unknown {
   return path.length === 1 ? rest : { ...rest, [path[0]]: without(field, path.slice(1)) };
 }
 
-/** The declared fields under `type` that none of `values` carries. */
+/**
+ * The declared fields under `type` that none of `values` carries. Fields of a union of object types are not
+ * looked for; a value that does not fit such a union still fails the compile.
+ */
 function neverSent(checker: ts.TypeChecker, type: ts.Type, values: unknown[], path: string, seen: number): string[] {
   const t = checker.getNonNullableType(type);
   const flat = values.flat(Infinity).filter((v) => v !== null && v !== undefined);

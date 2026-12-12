@@ -28,7 +28,10 @@ route("GET", "/api/me", () => {
   return json(name ? { name } : {});
 });
 
-/** What `POST /api/capture` reads. Every field is optional: the input is unchecked until the route checks it. */
+/**
+ * What `POST /api/capture` reads. Every field is optional and the types say what callers are meant to send, not
+ * what was checked: the route verifies only `title`, the body, `tags` being a list and `starred` being a boolean.
+ */
 export interface CaptureRequest {
   source?: Source;
   url?: string;
