@@ -2,6 +2,7 @@
 import { ago, append, clear, h } from "./ui.ts";
 import type { SyncCard } from "./syncnotes.ts";
 import type { Strip } from "./strip.ts";
+import { DOC_TYPES } from "./doctypes.ts";
 import { getPref, getTheme, KEY_FOLDED, setPref, setTheme, type Theme } from "./prefs.ts";
 
 export const TABLET_MAX = 999;
@@ -15,18 +16,15 @@ export function shortcut(key: string): string { return isMac() ? `⌘⇧${key}` 
 /** [route, sidebar label, rail name, icon] for the pages under "Your knowledge". */
 export const PAGES: [string, string, string, string][] = [
   ["browse", "Browse & search", "Browse", "⌕"],
-  ["initiatives", "Initiatives", "Initiatives", "◎"],
+  ["initiatives", "Initiatives", "Initiatives", DOC_TYPES.initiative.icon],
   ["capture", "Capture", "Capture", "✎"],
-  ["briefings", "Briefings", "Briefings", "▤"],
-  ["presentations", "Presentations", "Slides", "▣"],
+  ["briefings", "Briefings", "Briefings", DOC_TYPES.briefing.icon],
+  ["presentations", "Presentations", "Slides", DOC_TYPES.presentation.icon],
 ];
 /** Which sidebar entry a route lights up. */
 export function navFor(route: string): string {
-  if (route === "item" || route === "search" || route === "tasks") return "browse";
-  if (route === "initiative") return "initiatives";
-  if (route === "briefing") return "briefings";
-  if (route === "presentation") return "presentations";
-  return route;
+  if (route === "search" || route === "tasks") return "browse";
+  return Object.values(DOC_TYPES).find((t) => t.route === route)?.nav ?? route;
 }
 
 /** What the sidebar's sync line shows; the notes a sync left are the cards (`setNotes`), counted on the line. */

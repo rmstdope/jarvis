@@ -1,5 +1,5 @@
 /** The change card: what the agent changed in one answer, each row with its Undo. Pure rendering; the chat owns the calls. */
-import { h, type Child } from "./ui.ts";
+import { h, itemHref, type Child } from "./ui.ts";
 
 /** One change as the service reports it (mirrors `src/chat/changes.ts`; the web never imports core). */
 export interface WebChange {
@@ -34,9 +34,7 @@ const RELATION: Record<string, string> = { related: "relates to", same_topic: "s
 export const relationWords = (r: string | undefined): string => RELATION[r ?? ""] ?? (r ?? "relates to");
 
 /** Where an item's title links to. */
-export function itemHref(i: WebChange["items"][number]): string {
-  return i.kind === "briefing" ? `#/briefing/${encodeURIComponent(i.id)}` : i.kind === "presentation" ? `#/presentation/${encodeURIComponent(i.id)}` : `#/item/${encodeURIComponent(i.id)}`;
-}
+const hrefOf = (i: WebChange["items"][number]): string => itemHref({ id: i.id, source: i.kind });
 
 /** "I made 2 changes · 1 failed · 1 waiting for you · 1 answered" and its variants; `answered` tells a question the user has settled. */
 export function heading(changes: WebChange[], answered: (c: WebChange) => boolean = () => false): string {
@@ -69,7 +67,7 @@ export function askSentence(a: WebAsk, chosen?: ChoiceOption): Child[] {
 const KIND_WORD: Record<string, string> = { "capture.note": "note", "capture.link": "link", "capture.file": "file", "capture.meeting": "meeting" };
 /** The sentence of a row, the item titles as links (plain text when `plain`, as in an undone row). */
 export function sentence(c: WebChange, opts: { me?: string; now?: Date; plain?: boolean } = {}): Child[] {
-  const t = (i: number): Child => (opts.plain || !c.items[i] ? c.items[i]?.title : h("a", { href: itemHref(c.items[i]), title: c.items[i].title }, c.items[i].title));
+  const t = (i: number): Child => (opts.plain || !c.items[i] ? c.items[i]?.title : h("a", { href: hrefOf(c.items[i]), title: c.items[i].title }, c.items[i].title));
   const who = (v: string | undefined) => v ?? "none"; // the service already says "you" for the user
   if (!c.ok) return [`Couldn't ${c.verb ?? "do that"}`, ...(c.items[0] ? [" ", h("i", {}, c.items[0].title)] : []), ` — ${c.error ?? "something went wrong"}.`];
   const d = c.detail ?? {};
@@ -109,7 +107,7 @@ export function drawCard(changes: WebChange[], key: string, hd: CardHandlers, op
     const dr = c.ok && !c.undone ? c.draft : undefined;
     if (!dr) return row;
     const head = dr.kind === "briefing" ? `BRIEFING · DRAFT · ${dr.sections.length} sections · ${dr.sources} sources` : `PRESENTATION · DRAFT · ${dr.slides ?? dr.sections.length} slides · ${dr.sources} sources`;
-    return h("div", { class: "jv-crow-wrap" }, row, h("div", { class: "jv-draft" }, h("div", { class: "jv-draft-k" }, head), h("div", { class: "jv-draft-t" }, c.items[0].title), h("div", { class: "jv-draft-s" }, dr.sections.join(" · ")), h("a", { class: "jv-btn primary jv-draft-open", href: itemHref(c.items[0]) }, "Open draft")));
+    return h("div", { class: "jv-crow-wrap" }, row, h("div", { class: "jv-draft" }, h("div", { class: "jv-draft-k" }, head), h("div", { class: "jv-draft-t" }, c.items[0].title), h("div", { class: "jv-draft-s" }, dr.sections.join(" · ")), h("a", { class: "jv-btn primary jv-draft-open", href: hrefOf(c.items[0]) }, "Open draft")));
   });
   const anyLeft = changes.some((c) => c.ok && c.undoable && !c.undone);
   return h("div", { class: "jv-changes" }, h("h4", {}, heading(changes, (c) => !!opts.chosen?.(c))), ...rows, anyLeft ? h("div", { class: "jv-changes-foot" }, h("button", { class: "jv-undoall", "data-undoall": key, onClick: () => hd.onUndoAll() }, "Undo all")) : null);
