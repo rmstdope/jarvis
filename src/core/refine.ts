@@ -20,12 +20,14 @@ export interface RefineResult {
   hallucinated: number;
   model: string | null;
   skipped?: string;
+  /** Meetings the team keeps off this model; their pairs are in no other number. */
+  heldBack: number;
 }
 const KEEP_RELATIONS: Relation[] = ["same_topic", "supplements", "references"];
 
 export async function refine(dataDir: string, router: Router | null, opts: { limit?: number; dryRun?: boolean; db?: Database; author?: string } = {}): Promise<RefineResult> {
   const db = opts.db ?? openDb(dataDir);
-  const res: RefineResult = { candidates: 0, kept: 0, dropped: 0, malformedBatches: 0, hallucinated: 0, model: null };
+  const res: RefineResult = { candidates: 0, kept: 0, dropped: 0, malformedBatches: 0, hallucinated: 0, model: null, heldBack: 0 };
   try {
     const keys = sidecarKeys(dataDir);
     const rows = db
@@ -43,14 +45,15 @@ export async function refine(dataDir: string, router: Router | null, opts: { lim
       return res;
     }
     res.model = model.id;
-    const eligible = pending.filter((r) =>
-      maySendDocumentBodyToModel(dataDir, model, r.ssource) && maySendDocumentBodyToModel(dataDir, model, r.dsource),
-    );
-    if (eligible.length === 0) {
-      res.skipped = "all candidates contain meeting transcripts disallowed for this model";
-      return res;
-    }
-    pending = eligible;
+    const held = new Set<string>();
+    pending = pending.filter((r) => {
+      const src = maySendDocumentBodyToModel(dataDir, model, r.ssource);
+      const dst = maySendDocumentBodyToModel(dataDir, model, r.dsource);
+      if (!src) held.add(r.src);
+      if (!dst) held.add(r.dst);
+      return src && dst;
+    });
+    res.heldBack = held.size;
     if (opts.limit !== undefined) pending = pending.slice(0, opts.limit);
     res.candidates = pending.length;
     if (pending.length === 0) return res;

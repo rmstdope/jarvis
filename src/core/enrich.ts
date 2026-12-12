@@ -18,6 +18,8 @@ export interface EnrichResult {
   failed: number;
   model: string | null;
   stubsCreated: number;
+  /** Meetings the team keeps off this model; counted in none of the other numbers. */
+  heldBack: number;
   details: { id: string; status: "enriched" | "skipped" | "failed" | "empty"; reason?: string; code?: ProviderErrorCode }[];
 }
 interface Extracted {
@@ -110,7 +112,7 @@ export interface EnrichOpts {
 
 export async function enrich(dataDir: string, router: Router | null, opts: EnrichOpts = {}): Promise<EnrichResult> {
   const db = opts.db ?? openDb(dataDir);
-  const result: EnrichResult = { enriched: 0, skipped: 0, failed: 0, model: null, stubsCreated: 0, details: [] };
+  const result: EnrichResult = { enriched: 0, skipped: 0, failed: 0, model: null, stubsCreated: 0, heldBack: 0, details: [] };
   try {
     let sql = "SELECT id FROM documents WHERE source NOT IN ('briefing','presentation') AND (summary IS NULL OR summary = '' OR proc_version < ?)";
     const params: (string | number)[] = [ENRICH_TARGET_VERSION];
@@ -121,9 +123,17 @@ export async function enrich(dataDir: string, router: Router | null, opts: Enric
     sql += " ORDER BY id";
     const all = (db.query(sql).all(...params) as { id: string }[]).map((r) => r.id);
     const limit = opts.limit ?? Infinity;
-    const pending = all.slice(0, limit);
-    if (pending.length === 0) return result;
+    if (all.length === 0 || limit <= 0) return result;
     const model = router?.resolve({ kind: "summary", minQuality: "standard" }) ?? null;
+    // Held meetings leave the list before the limit, or they would fill it on every run.
+    const readable = !model
+      ? all
+      : all.filter((id) => {
+          const doc = readDocFile(dataDir, id);
+          return !doc || maySendDocumentBodyToModel(dataDir, model, doc.frontmatter.source);
+        });
+    result.heldBack = all.length - readable.length;
+    const pending = readable.slice(0, limit);
     if (!model) {
       result.skipped = pending.length;
       result.details = pending.map((id) => ({ id, status: "skipped" as const, reason: "no summary model (Tier 0)" }));
@@ -139,23 +149,13 @@ export async function enrich(dataDir: string, router: Router | null, opts: Enric
     const embedder = getEmbedder();
     const resolver = new EntityResolver(dataDir, loadGlossary(dataDir), author, (await embedder.available()) ? embedder : null, db);
     let changed = false;
-    // Documents the model may not read do not count against the limit, or they would fill it on every run.
-    let taken = 0;
-    for (const id of all) {
-      if (taken >= limit) break;
+    for (const id of pending) {
       let doc = readDocFile(dataDir, id);
       if (!doc) {
         result.details.push({ id, status: "failed", reason: "file missing" });
         result.failed++;
-        taken++;
         continue;
       }
-      if (!maySendDocumentBodyToModel(dataDir, model, doc.frontmatter.source)) {
-        result.details.push({ id, status: "skipped", reason: "meeting transcripts are not allowed with this model" });
-        result.skipped++;
-        continue;
-      }
-      taken++;
       try {
         if (!doc.body.trim()) {
           doc.frontmatter.proc_version = ENRICH_TARGET_VERSION;

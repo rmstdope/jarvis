@@ -12,6 +12,7 @@ registerProcessPass({
   authoring: true,
   async run(ctx) {
     const r = await enrich(ctx.dataDir, ctx.router as Router, { db: ctx.db });
+    if (r.heldBack) ctx.heldBack.enrich = r.heldBack;
     ctx.counts.enrich = { enriched: r.enriched, skipped: r.skipped, failed: r.failed, model: r.model, stubsCreated: r.stubsCreated };
     if (r.failed) {
       const failure = r.details.find((d) => d.status === "failed");
@@ -43,6 +44,7 @@ registerProcessPass({
   authoring: true,
   async run(ctx) {
     const r = await refine(ctx.dataDir, ctx.router as Router, { db: ctx.db });
+    if (r.heldBack) ctx.heldBack.refine = r.heldBack;
     ctx.counts.refine = { candidates: r.candidates, kept: r.kept, dropped: r.dropped, malformedBatches: r.malformedBatches, hallucinated: r.hallucinated, model: r.model };
     if (r.malformedBatches) ctx.failures.push(stepFailure("refine", r.malformedBatches, r.firstError ?? "", r.firstErrorCode));
     return { changedFiles: r.kept + r.dropped > 0 };

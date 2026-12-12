@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { createRouter } from "../src/providers/router.ts";
+import { createRouter, runsOnThisComputer } from "../src/providers/router.ts";
 import { parseModelsToml, serializeModelsToml, detectModels } from "../src/providers/models.ts";
 import { OPENAI_DEFAULTS } from "../src/providers/openaiCompat.ts";
 import { parseJsonObject, TruncationError, type Provider } from "../src/providers/types.ts";
@@ -104,6 +104,28 @@ describe("router.resolve", () => {
     expect(r.resolve({ kind: "synthesis", minQuality: "high" })!.id).toBe("local:gemma4:26b");
     const none = await createRouter({ config, factory: fakeFactory({}) });
     expect(none.resolve({ kind: "summary" })).toBeNull();
+  });
+});
+
+describe("which models run on this computer (jv-slx)", () => {
+  const ollama = (id = "qwen3:8b") => ({ provider: "local" as const, id });
+  const compat = (baseUrl?: string) => ({ provider: "openai-compat" as const, id: "m", baseUrl });
+
+  test("Ollama follows its address", () => {
+    for (const url of ["http://localhost:11434", "http://127.0.0.1:11434", "http://[::1]:11434", "http://0.0.0.0:11434"]) expect(runsOnThisComputer(ollama(), url)).toBe(true);
+    for (const url of ["http://gpu-box:11434", "http://10.0.0.4:11434", "http://127.example.com", "gpu-box:11434", ""]) expect(runsOnThisComputer(ollama(), url)).toBe(false);
+  });
+  test("an Ollama cloud model runs elsewhere even at a local address", () => {
+    for (const id of ["gpt-oss:120b-cloud", "kimi-k2:cloud"]) expect(runsOnThisComputer(ollama(id), "http://localhost:11434")).toBe(false);
+  });
+  test("an OpenAI-compatible server follows its baseUrl", () => {
+    expect(runsOnThisComputer(compat("http://127.0.0.1:8000/v1"))).toBe(true);
+    expect(runsOnThisComputer(compat("http://localhost:1234/v1"))).toBe(true);
+    expect(runsOnThisComputer(compat("https://api.openai.com/v1"))).toBe(false);
+    expect(runsOnThisComputer(compat())).toBe(false);
+  });
+  test("the Copilot CLI is never local", () => {
+    expect(runsOnThisComputer({ provider: "copilot", id: "gpt-5" })).toBe(false);
   });
 });
 

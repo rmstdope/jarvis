@@ -1,3 +1,4 @@
+import { OLLAMA_URL } from "../core/constants.ts";
 import { copilotProvider } from "./copilot.ts";
 import { localProvider } from "./local.ts";
 import { loadModelsConfig, type ModelEntry, type ModelsConfig, type ProviderName } from "./models.ts";
@@ -70,13 +71,32 @@ export async function createRouter(opts: { config?: ModelsConfig; factory?: Prov
   };
 }
 
+const LOOPBACK = /^(localhost|.+\.localhost|127(\.\d{1,3}){3}|\[::1\]|0\.0\.0\.0)$/;
+function loopback(url: string | undefined): boolean {
+  try {
+    return LOOPBACK.test(new URL(url ?? "").hostname);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether a model runs on this computer, judged by where it is served (jv-slx): Ollama and an
+ * OpenAI-compatible server by their address, the Copilot CLI never. An Ollama `cloud` tag runs on
+ * ollama.com whatever address the request goes to.
+ */
+export function runsOnThisComputer(entry: Pick<ModelEntry, "provider" | "id" | "baseUrl">, ollamaUrl: string = OLLAMA_URL): boolean {
+  if (entry.provider === "local") return !/[:-]cloud$/.test(entry.id) && loopback(ollamaUrl);
+  return entry.provider === "openai-compat" && loopback(entry.baseUrl);
+}
+
 function wrap(re: RouterEntry, kind: TaskKind): ResolvedModel {
   const effort = re.entry.reasoningEffortByTask?.[kind] ?? re.entry.reasoningEffort;
   return {
     id: `${re.entry.provider}:${re.entry.id}`,
     provider: re.entry.provider,
     model: re.entry.id,
-    local: re.entry.provider === "local",
+    local: runsOnThisComputer(re.entry),
     complete(prompt: string, opts: CompleteOpts = {}) {
       return re.provider.complete(re.entry.id, prompt, { ...opts, reasoningEffort: opts.reasoningEffort ?? effort });
     },

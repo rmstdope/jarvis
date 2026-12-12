@@ -40,6 +40,7 @@ export interface ResolvedModel {
   id: string; // "provider:model"
   provider: string;
   model: string;
+  /** Runs on this computer, so a meeting transcript sent to it never leaves it. */
   local: boolean;
   complete(prompt: string, opts?: CompleteOpts): Promise<string>;
 }

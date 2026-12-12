@@ -116,11 +116,24 @@ register("sync", "sync [--no-push]", async ({ dataDir, flags }) => {
   }
   console.log(`committed ${r.committed} capture(s), ${r.committedEnriched} enrichment file(s); pulled=${r.pulled} pushed=${r.pushed} remote=${r.remote}`);
   if (r.reindexed) console.log(`indexed ${r.reindexed.docsIndexed} doc(s), embedded ${r.reindexed.chunksEmbedded} chunk(s)`);
-  for (const [k, v] of Object.entries(r.counts)) console.log(`${k}: ${JSON.stringify(v)}`);
+  printCounts(r);
   for (const c of r.collisions) console.log(`⚠ collision ${c.source_url}: ${c.ids.join(", ")}`);
   for (const n of r.notes) if (n.kind !== "model-step") printSyncNote(n);
   printFailures(r.failures);
 });
+
+/** Each step's counts, followed by what it held back. */
+function printCounts(r: { counts: Record<string, unknown>; heldBack: Record<string, number> }): void {
+  for (const [k, v] of Object.entries(r.counts)) {
+    console.log(`${k}: ${JSON.stringify(v)}`);
+    printHeldBack(r.heldBack[k] ?? 0);
+  }
+}
+
+/** The count and fix lines of a step that held meetings back; nothing otherwise. */
+function printHeldBack(count: number, from?: string): void {
+  for (const l of heldBackLines(count, from)) console.log(l);
+}
 
 /** A models-config note carries its fix on a second line; every other message already says what to run. */
 function printSyncNote(note: SyncNote): void {
@@ -141,7 +154,7 @@ function printFailures(failures: StepFailure[]): void {
 const processCmd: Parameters<typeof register>[2] = async ({ dataDir }) => {
   const r = await processContent(dataDir());
   console.log(`indexed ${r.reindexed.docsIndexed} doc(s), embedded ${r.reindexed.chunksEmbedded + (r.reindexedAgain?.chunksEmbedded ?? 0)} chunk(s)`);
-  for (const [k, v] of Object.entries(r.counts)) console.log(`${k}: ${JSON.stringify(v)}`);
+  printCounts(r);
   for (const c of r.collisions) console.log(`⚠ collision ${c.source_url}: ${c.ids.join(", ")}`);
   for (const n of r.notes) printSyncNote(n);
   printFailures(r.failures);
@@ -198,6 +211,7 @@ register("enrich", "enrich [--limit --dry-run]", async ({ dataDir, flags }) => {
   const r = await enrich(dataDir(), router, { limit: flagInt(flags, "limit"), dryRun: flagBool(flags, "dry-run") });
   console.log(`enriched ${r.enriched}, skipped ${r.skipped}, failed ${r.failed}, stubs ${r.stubsCreated}${r.model ? ` (model ${r.model})` : ""}`);
   for (const d of r.details) if (d.status !== "enriched") console.log(`  ${d.id} ${d.status}${d.reason ? `: ${d.reason}` : ""}`);
+  printHeldBack(r.heldBack);
   printModelsNote(note);
 });
 register("edges", "edges  (derive backlink/auto/entity/embedding edges)", async ({ dataDir }) => {
@@ -209,6 +223,7 @@ register("refine", "refine [--limit --dry-run]", async ({ dataDir, flags }) => {
   const r = await refine(dataDir(), router, { limit: flagInt(flags, "limit"), dryRun: flagBool(flags, "dry-run") });
   if (r.skipped) console.log(`${r.candidates} candidate(s); ${r.skipped}`);
   else console.log(`${r.candidates} candidate(s): kept ${r.kept}, dropped ${r.dropped}, malformed batches ${r.malformedBatches}, hallucinated ${r.hallucinated}${r.model ? ` (model ${r.model})` : ""}`);
+  printHeldBack(r.heldBack);
   printModelsNote(note);
 });
 register("cleanup", "cleanup [--limit --llm --doc id,id --dry-run]", async ({ dataDir, flags }) => {
@@ -217,6 +232,7 @@ register("cleanup", "cleanup [--limit --llm --doc id,id --dry-run]", async ({ da
   const r = await cleanup(dataDir(), router, { limit: flagInt(flags, "limit"), llm: flagBool(flags, "llm"), dryRun: flagBool(flags, "dry-run"), docIds: doc ? doc.split(",").map((s) => s.trim()).filter(Boolean) : undefined });
   console.log(`cleaned ${r.cleaned}, skipped ${r.skipped}, failed ${r.failed}${r.model ? ` (model ${r.model})` : ""}`);
   for (const d of r.details) console.log(`  ${d.id}: ${d.fixes.length ? d.fixes.join(", ") : "no deterministic fixes"}${d.llm ? " + llm" : ""}${d.reason ? ` (${d.reason})` : ""}`);
+  printHeldBack(r.heldBack);
   printModelsNote(note);
 });
 register("entities", "entities dedup [--dry-run]", async ({ dataDir, positional, flags }) => {
@@ -233,7 +249,13 @@ register("ask", 'ask "<question>" [--mode --limit]', async ({ dataDir, positiona
   const r = await ask(dataDir(), router, q, { mode: flagStr(flags, "mode") as SearchMode | undefined, limit: flagInt(flags, "limit") });
   console.log(r.answer);
   if (r.citations.length) console.log("\nSources:\n" + r.citations.map((c) => `  [${c.docId}] ${c.title}`).join("\n"));
+  if (r.heldBack) {
+    // Under the sources; with none, the answer itself introduces the list.
+    if (r.citations.length) console.log(`\n${r.heldBack.length} matching meeting(s) were left out: ${HELD_REASON}`);
+    console.log(r.heldBack.map((m) => `  [${m.docId}] ${m.title}`).join("\n"));
+  }
   console.log(`\n(model: ${r.model})`);
+  if (r.heldBack) console.log(ADD_LOCAL_MODEL_TO_INCLUDE);
   // The note's fix line stands in for ask's own: the file has to load before adding a model to it can help.
   if (r.skipped && !note) console.log(`fix: ${r.skipped}`);
   printModelsNote(note);
@@ -525,7 +547,8 @@ register("link", `link <src> <dst[,dst]> [--relation ${LINK_RELATIONS.join("|")}
 // ---- presentations, inbox, meeting summaries ----
 import { promotePresentation, sharePresentation } from "./core/presentations.ts";
 import { scanInbox } from "./core/inbox.ts";
-import { draftMeetingSummary, NoSynthesisModelError } from "./core/meetingSummary.ts";
+import { draftMeetingSummary, NoSynthesisModelError, TranscriptHeldError } from "./core/meetingSummary.ts";
+import { ADD_LOCAL_MODEL, ADD_LOCAL_MODEL_TO_INCLUDE, HELD_REASON, heldBackLines } from "./core/privacy.ts";
 
 register("presentation", "presentation share <file-or-dir> --slug <slug> [--title --author] | promote <docId> --slug <slug>", async ({ dataDir, positional, flags }) => {
   const [sub, target] = positional;
@@ -545,6 +568,7 @@ register("scan-inbox", "scan-inbox [--inbox <dir> --llm --commit --dry-run --lim
   const r = await scanInbox(dataDir(), { inbox: flagStr(flags, "inbox"), llm: flagBool(flags, "llm"), commit: flagBool(flags, "commit"), dryRun: flagBool(flags, "dry-run"), limit: flagInt(flags, "limit"), router, log: (s) => console.log(s) });
   console.log(`inbox ${r.inbox}: ${r.results.length} folder(s)`);
   for (const x of r.results) console.log(`  ${x.slug}: ${x.status}${x.reason ? ` (${x.reason})` : ""}${x.docId ? `  doc ${x.docId}` : ""}${x.briefingId ? `  briefing ${x.briefingId}` : ""}`);
+  printHeldBack(r.results.filter((x) => x.held).length, " from a summary");
   printModelsNote(note);
 });
 register("summarize", "summarize <docId> [--commit]", async ({ dataDir, positional, flags }) => {
@@ -552,10 +576,15 @@ register("summarize", "summarize <docId> [--commit]", async ({ dataDir, position
   const { router, note } = await loadRouter();
   try {
     const b = await draftMeetingSummary(dataDir(), router, positional[0], { commit: flagBool(flags, "commit"), author: flagStr(flags, "author") });
-    if (!b) return;
     console.log(`${b.status} briefing ${b.id}  "${b.title}"`);
     await reindex(dataDir(), { embed: false });
   } catch (e) {
+    if (e instanceof TranscriptHeldError) {
+      console.error(`error: ${e.message}`);
+      console.error(ADD_LOCAL_MODEL);
+      process.exitCode = 1;
+      return;
+    }
     // With a broken models.toml the missing model is a skipped step, not a failed command: same line, exit 0.
     if (!note || !(e instanceof NoSynthesisModelError)) throw e;
     console.error(`error: ${e.message}`);

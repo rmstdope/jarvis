@@ -6,7 +6,7 @@ import { ingest } from "../src/core/ingest.ts";
 import { reindex } from "../src/core/reindex.ts";
 import { search } from "../src/core/search.ts";
 import { withDb } from "../src/core/db.ts";
-import { draftMeetingSummary } from "../src/core/meetingSummary.ts";
+import { draftMeetingSummary, TranscriptHeldError } from "../src/core/meetingSummary.ts";
 import { scanInbox, classifyFolder, acquireLock, readState } from "../src/core/inbox.ts";
 import { listBriefings, readBriefing } from "../src/briefings/store.ts";
 import { readDocFile } from "../src/core/docs.ts";
@@ -190,14 +190,14 @@ describe("meeting summary", () => {
     expect(b.body).toContain("## Action items\n\nNone.");
     expect(b.body).not.toContain("```");
     const c = await draftMeetingSummary(t.dir, fakeRouter(() => "## Discussion\n\nx\n\n## Decisions\n\nNone.\n\n## Action items\n\nNone."), doc.id, { commit: true });
-    if (!c) throw new Error("expected an allowed committed meeting summary");
     expect(c.status).toBe("approved");
   });
   test("skips a cloud summary when team privacy forbids transcripts", async () => {
     const doc = await ingest(t.dir, { source: "meeting", title: "Private", body: "do not send", author: "me" });
     let calls = 0;
-    const result = await draftMeetingSummary(t.dir, fakeRouter(() => { calls++; return "summary"; }), doc.id);
-    expect(result).toBeNull();
+    const result = draftMeetingSummary(t.dir, fakeRouter(() => { calls++; return "summary"; }), doc.id);
+    expect(result).rejects.toBeInstanceOf(TranscriptHeldError);
+    await result.catch(() => {});
     expect(calls).toBe(0);
     expect(listBriefings(t.dir)).toEqual([]);
   });
@@ -263,12 +263,13 @@ describe("inbox", () => {
     expect(dry.results.map((r) => `${r.slug}:${r.status}`)).toEqual(["fresh:unsettled", "junk:skipped", "standup:dry-run", "weekly:dry-run"]);
     const r = await scanInbox(t.dir, { inbox, run, backend: "mlx_whisper", router, log: () => {} });
     const by = Object.fromEntries(r.results.map((x) => [x.slug, x]));
-    expect(by.weekly.status).toBe("archived");
-    expect(by.standup.status).toBe("archived");
+    // the router is a cloud model: filed, the summary still owed, the folder offered again
+    expect(by.weekly).toMatchObject({ status: "done", held: true });
+    expect(by.standup).toMatchObject({ status: "done", held: true });
     expect(by.junk.status).toBe("skipped");
     expect(by.fresh.status).toBe("unsettled");
-    expect(existsSync(join(inbox, "weekly"))).toBe(false);
-    expect(existsSync(join(inbox, "archive", "weekly", "transcript.vtt"))).toBe(true);
+    expect(readState(join(inbox, "weekly"))).toMatchObject({ stage: "cleaned", summaryHeld: true });
+    expect(existsSync(join(inbox, "weekly", ".scan.lock"))).toBe(false);
     const doc = readDocFile(t.dir, by.weekly.docId!)!;
     expect(doc.frontmatter.title).toBe("Transcript: weekly");
     expect(doc.frontmatter.source_url).toMatch(/#capture=[0-9A-Z]{26}$/);
@@ -291,8 +292,17 @@ describe("inbox", () => {
     expect(readState(join(inbox, "retry"))).toMatchObject({ stage: "cleaned", docId: retry.docId });
     expect(existsSync(join(inbox, "retry", ".scan.lock"))).toBe(false);
     const r3 = await scanInbox(t.dir, { inbox, router });
-    expect(r3.results.find((x) => x.slug === "retry")).toMatchObject({ status: "archived", docId: retry.docId });
+    expect(r3.results.find((x) => x.slug === "retry")).toMatchObject({ status: "done", held: true, docId: retry.docId });
     expect(listBriefings(t.dir).length).toBe(0);
+    // held folders do not use up --limit
+    const limited = await scanInbox(t.dir, { inbox, router, limit: 1 });
+    expect(limited.results.filter((x) => x.held).map((x) => x.slug)).toEqual(["retry", "standup", "weekly"]);
+    // a local model writes what was owed and the folders are archived
+    const r4 = await scanInbox(t.dir, { inbox, router: fakeRouter(() => "## Discussion\n\nd", undefined, true) });
+    expect(r4.results.find((x) => x.slug === "weekly")).toMatchObject({ status: "done", docId: by.weekly.docId });
+    expect(r4.results.filter((x) => x.briefingId).length).toBe(3);
+    expect(existsSync(join(inbox, "archive", "weekly", "transcript.vtt"))).toBe(true);
+    expect(existsSync(join(inbox, "weekly"))).toBe(false);
     // lock held by a live pid on this host is respected
     mkdirSync(join(inbox, "busy"));
     writeFileSync(join(inbox, "busy", "t.txt"), "x");

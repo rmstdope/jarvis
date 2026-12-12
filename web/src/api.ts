@@ -17,7 +17,7 @@ export type SyncNoteKind = "models-config" | "push" | "pull" | "duplicate" | "em
 export interface SyncNote { kind: SyncNoteKind; message: string; fix?: SyncFix; step?: string; }
 /** A sentence that fixes something, split around its command so the shell can show the command as code. */
 export interface SyncFix { before: string; command: string; after: string }
-export interface SyncResult { remote: boolean; committed: number; committedEnriched: number; pulled: boolean; pushed: boolean; conflicted: string[]; reindexed?: { docsIndexed: number; chunksEmbedded: number }; collisions: { source_url: string; ids: string[] }[]; notes: SyncNote[]; failures: SyncStepFailure[]; }
+export interface SyncResult { remote: boolean; committed: number; committedEnriched: number; pulled: boolean; pushed: boolean; conflicted: string[]; reindexed?: { docsIndexed: number; chunksEmbedded: number }; collisions: { source_url: string; ids: string[] }[]; notes: SyncNote[]; failures: SyncStepFailure[]; /** Meetings each model step held back. */ heldBack?: Record<string, number>; }
 /** A model step a sync ran that failed for `failed` units (items for enrich, batches for refine). */
 export interface SyncStepFailure { step: string; failed: number; reason: string; doctor: boolean; }
 export interface PresentationSummary { id: string; slug: string; title: string; author: string; created_at: string; updated_at?: string; indexed: boolean; slidecraft: { status: "ready" | "not-running" | "no-vault" | "no-include"; launchUrl?: string }; }

@@ -76,6 +76,8 @@ export interface ProcessContext {
   counts: Record<string, unknown>;
   notes: SyncNote[];
   failures: StepFailure[];
+  /** Meetings each model step held back, by step name. */
+  heldBack: Record<string, number>;
 }
 export type ProcessPass = { name: string; needsRouter?: boolean; authoring?: boolean; run: (ctx: ProcessContext) => Promise<{ changedFiles?: boolean } | void> };
 const passes: ProcessPass[] = [];
@@ -95,6 +97,7 @@ export interface ProcessResult {
   counts: Record<string, unknown>;
   notes: SyncNote[];
   failures: StepFailure[];
+  heldBack: Record<string, number>;
   enrichedFiles: boolean;
 }
 
@@ -109,7 +112,7 @@ export async function processContent(dataDir: string, opts: { router?: unknown; 
     if (loaded.note) notes.push({ kind: "models-config", message: loaded.note.message, fix: loaded.note.fix });
   }
   const db = opts.db ?? openDb(dataDir);
-  const ctx: ProcessContext = { dataDir, db, consumer, router: router ?? undefined, counts: {}, notes, failures: [] };
+  const ctx: ProcessContext = { dataDir, db, consumer, router: router ?? undefined, counts: {}, notes, failures: [], heldBack: {} };
   try {
     const reindexed = await reindex(dataDir, { db });
     if (reindexed.embedError) ctx.notes.push({ kind: "embedder", message: reindexed.embedError });
@@ -125,7 +128,7 @@ export async function processContent(dataDir: string, opts: { router?: unknown; 
       }
     }
     const collisions = dedupScan(dataDir);
-    return { reindexed, reindexedAgain, collisions, counts: ctx.counts, notes: ctx.notes, failures: ctx.failures, enrichedFiles };
+    return { reindexed, reindexedAgain, collisions, counts: ctx.counts, notes: ctx.notes, failures: ctx.failures, heldBack: ctx.heldBack, enrichedFiles };
   } finally {
     if (!opts.db) db.close();
   }
@@ -144,6 +147,8 @@ export interface SyncResult {
   /** Model steps that failed; the sync still committed, pulled and pushed around them. */
   failures: StepFailure[];
   counts: Record<string, unknown>;
+  /** Meetings each model step held back, by step name. */
+  heldBack: Record<string, number>;
 }
 
 export const AUTHORED_DIRS = ["docs", "edges", "entities", "briefings", "presentations"];
@@ -198,7 +203,7 @@ export class SyncBusyError extends Error {
 async function syncInner(dataDir: string, opts: { push?: boolean; router?: unknown }): Promise<SyncResult> {
   if (!isWorkTree(dataDir)) throw new Error(`${dataDir} is not a git work tree`);
   const remote = hasRemote(dataDir);
-  const res: SyncResult = { remote, committed: 0, committedEnriched: 0, pulled: false, pushed: false, conflicted: [], collisions: [], notes: [], failures: [], counts: {} };
+  const res: SyncResult = { remote, committed: 0, committedEnriched: 0, pulled: false, pushed: false, conflicted: [], collisions: [], notes: [], failures: [], counts: {}, heldBack: {} };
   ensureRepoHygiene(dataDir);
 
   const conflicts = unresolvedConflicts(dataDir);
@@ -230,6 +235,7 @@ async function syncInner(dataDir: string, opts: { push?: boolean; router?: unkno
   res.reindexed = { docsIndexed: p.reindexed.docsIndexed, chunksEmbedded: p.reindexed.chunksEmbedded + (p.reindexedAgain?.chunksEmbedded ?? 0) };
   res.collisions = p.collisions;
   res.counts = p.counts;
+  res.heldBack = p.heldBack;
   res.notes.push(...p.notes);
   res.failures = p.failures;
   if (p.collisions.length) res.notes.push({ kind: "duplicate", message: `${p.collisions.length} source_url collision(s): run \`jarvis dedup\``, fix: { before: "run ", command: "jarvis dedup", after: "" } });

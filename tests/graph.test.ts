@@ -7,7 +7,7 @@ import { computeEdges } from "../src/core/edges.ts";
 import { refine } from "../src/core/refine.ts";
 import { cleanup, deterministicCleanup } from "../src/core/cleanup.ts";
 import { dedupEntities, readEntities, writeEntity } from "../src/core/entities.ts";
-import { ask, NO_CONTEXT_ANSWER } from "../src/core/ask.ts";
+import { ask, NO_CONTEXT_ANSWER, ONLY_MEETINGS_ANSWER } from "../src/core/ask.ts";
 import { reindex } from "../src/core/reindex.ts";
 import { processContent } from "../src/core/sync.ts";
 import { readDocFile } from "../src/core/docs.ts";
@@ -82,8 +82,9 @@ describe("enrich", () => {
     let calls = 0;
     const r = await enrich(t.dir, fakeRouter(() => { calls++; return "{}"; }));
     expect(calls).toBe(0);
-    expect(r.skipped).toBe(1);
-    expect(r.details).toMatchObject([{ id: meeting.id, status: "skipped" }]);
+    expect(r).toMatchObject({ enriched: 0, skipped: 0, failed: 0, heldBack: 1, details: [] });
+    expect((await enrich(t.dir, fakeRouter(() => "{}"), { dryRun: true })).heldBack).toBe(1);
+    expect((await enrich(t.dir, fakeRouter(() => "{}"), { dryRun: true })).skipped).toBe(0);
     expect(readDocFile(t.dir, meeting.id)!.frontmatter.proc_version).toBeUndefined();
     let localCalls = 0;
     const local = await enrich(t.dir, fakeRouter(() => { localCalls++; return '{"summary":"private"}'; }, undefined, true));
@@ -155,8 +156,15 @@ describe("refine", () => {
     let calls = 0;
     const r = await refine(t.dir, fakeRouter(() => { calls++; return '{"results":[]}'; }));
     expect(calls).toBe(0);
-    expect(r.candidates).toBe(0);
-    expect(r.skipped).toContain("transcript");
+    expect(r).toMatchObject({ candidates: 0, heldBack: 1 });
+    expect(r.skipped).toBeUndefined();
+    await ingest(t.dir, { source: "note", title: "Launch again", body: "Acorn launch date announced", author: "me" });
+    computeEdges(t.dir);
+    const mixed = await refine(t.dir, fakeRouter(() => '{"results":[]}'));
+    expect(mixed.heldBack).toBe(1); // one meeting, however many of its pairs were held
+    const local = await refine(t.dir, fakeRouter(() => '{"results":[]}', undefined, true));
+    expect(local.heldBack).toBe(0);
+    expect(local.candidates).toBeGreaterThan(mixed.candidates);
   });
   test("keeps and drops embedding candidates into the sidecar; hallucinated and malformed counted", async () => {
     const a = await ingest(t.dir, { source: "note", title: "A", body: "camera firmware zoom drift fix", author: "me" });
@@ -230,8 +238,15 @@ describe("cleanup", () => {
     let calls = 0;
     const r = await cleanup(t.dir, fakeRouter(() => { calls++; return "fixed"; }), { llm: true });
     expect(calls).toBe(0);
+    expect(r).toMatchObject({ cleaned: 0, skipped: 0, failed: 0, heldBack: 1 });
     expect(r.details).toMatchObject([{ id: meeting.id, llm: false }]);
     expect(readDocFile(t.dir, meeting.id)!.body).toContain("Acorn is in this transcript.");
+    expect(readDocFile(t.dir, meeting.id)!.frontmatter.metadata?.cleanup_version).toBeUndefined();
+    expect((await cleanup(t.dir, fakeRouter(() => "fixed"), { llm: true, dryRun: true }))).toMatchObject({ skipped: 0, heldBack: 1 });
+    // a local model picks it up later
+    const local = await cleanup(t.dir, fakeRouter((p) => { calls++; return "Acorn is in this transcript, tidied."; }, undefined, true), { llm: true });
+    expect(local).toMatchObject({ cleaned: 1, heldBack: 0 });
+    expect(calls).toBe(1);
   });
 });
 
@@ -256,12 +271,11 @@ describe("entities dedup", () => {
 
 describe("ask", () => {
   test("a cloud model does not receive a meeting transcript as answer context", async () => {
-    await ingest(t.dir, { source: "meeting", title: "Private transcript", body: "quartz backup decision", author: "me" });
+    const meeting = await ingest(t.dir, { source: "meeting", title: "Private transcript", body: "quartz backup decision", author: "me" });
     let calls = 0;
     const r = await ask(t.dir, fakeRouter(() => { calls++; return "answer"; }), "quartz backup decision", { mode: "keyword" });
     expect(calls).toBe(0);
-    expect(r.answer).toBe(NO_CONTEXT_ANSWER);
-    expect(r.citations).toEqual([]);
+    expect(r).toEqual({ answer: ONLY_MEETINGS_ANSWER, model: "fake:model", citations: [], heldBack: [{ docId: meeting.id, title: "Private transcript" }] });
   });
   test("grounded answer with citations; canned answer without context", async () => {
     const r0 = await ask(t.dir, noRouter, "anything?");
