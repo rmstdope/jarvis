@@ -11,7 +11,7 @@ import { setEmbedderForTests } from "../src/core/embed.ts";
 import { ChatHttpError } from "../src/providers/openaiCompat.ts";
 import { EMBEDDING_DIMS, OMLX_EMBED_MODEL, OMLX_URL, OLLAMA_EMBED_MODEL } from "../src/core/constants.ts";
 import { init } from "../src/core/init.ts";
-import { loadConfig, resetConfigCache } from "../src/core/config.ts";
+import { loadConfig, resetConfigCache, saveConfig } from "../src/core/config.ts";
 import { ingest } from "../src/core/ingest.ts";
 import type { SlidecraftStatus } from "../src/core/presentations.ts";
 import { stepFailure } from "../src/core/sync.ts";
@@ -356,6 +356,37 @@ describe("doctor: a Copilot model id the account refuses (jv-5el)", () => {
     // Only refused ids: no line that says a model is reachable or that every task resolves.
     expect(r.checks.find((x) => x.name === "models-available")).toBeUndefined();
     expect(r.checks.find((x) => x.name === "models-tasks")).toBeUndefined();
+  });
+
+  test("a chatModel missing from the Copilot catalog fails even with no Copilot models.toml entries", async () => {
+    saveConfig({ chatModel: "gpt-4.1" });
+    setRouterForTests(await copilotRouter([]));
+    const r = await doctor({ coreOnly: true, which: (b) => `/bin/${b}`, copilotCatalog: async () => ["gpt-5-mini"] });
+    const c = r.checks.find((x) => x.name === "copilot-model");
+    expect(c).toMatchObject({ status: "fail", detail: 'the Copilot CLI does not offer model "gpt-4.1"' });
+    expect(c!.fix).toBe("jarvis config set-chat-model default");
+  });
+
+  test("a refused JARVIS_CHAT_MODEL is fixed by unsetting it, since it overrides config", async () => {
+    const before = process.env.JARVIS_CHAT_MODEL;
+    process.env.JARVIS_CHAT_MODEL = "gpt-4.1";
+    try {
+      setRouterForTests(await copilotRouter([]));
+      const r = await doctor({ coreOnly: true, which: (b) => `/bin/${b}`, copilotCatalog: async () => ["gpt-5-mini"] });
+      expect(r.checks.find((x) => x.name === "copilot-model")!.fix).toBe("unset JARVIS_CHAT_MODEL");
+    } finally {
+      if (before === undefined) delete process.env.JARVIS_CHAT_MODEL;
+      else process.env.JARVIS_CHAT_MODEL = before;
+    }
+  });
+
+  test("a refused models.toml id and a refused chatModel each get a fix, both needed", async () => {
+    saveConfig({ chatModel: "gpt-4.1-mini" });
+    setRouterForTests(await copilotRouter(["gpt-4.1"]));
+    const r = await doctor({ coreOnly: true, which: (b) => `/bin/${b}`, copilotCatalog: async () => ["gpt-5-mini"] });
+    const c = r.checks.find((x) => x.name === "copilot-model")!;
+    expect(c.detail).toBe('the Copilot CLI does not offer model "gpt-4.1", "gpt-4.1-mini"');
+    expect(c.fix).toMatch(/^set id = "default" for gpt-4\.1 in .+   or   jarvis config preset <name>   and   jarvis config set-chat-model default$/);
   });
 
   test("beside an offered id, only the refused one is failed and the offered one is listed", async () => {

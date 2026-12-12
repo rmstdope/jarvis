@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { posix } from "node:path";
 import { Database } from "bun:sqlite";
 import * as sqliteVec from "sqlite-vec";
-import { configIsMalformed, configPath, loadConfig, resolveDataDir } from "./config.ts";
+import { configIsMalformed, configPath, configuredChatModel, loadConfig, resolveDataDir } from "./config.ts";
 import { CHAT_PROBE_TIMEOUT_MS, DEFAULT_PORT, EMBEDDING_DIMS, OMLX_URL, OLLAMA_EMBED_MODEL, PROBE_TIMEOUT_MS } from "./constants.ts";
 import { ensureCustomSqlite } from "./db.ts";
 import { getEmbedder } from "./embed.ts";
@@ -189,9 +189,23 @@ export async function doctor(opts: DoctorOpts = {}): Promise<DoctorReport> {
   } else if (router) {
     // A named Copilot id outside the CLI's catalog is refused at run time (`--model … is not available`).
     const named = router.entries.filter((e) => e.available && e.entry.provider === "copilot" && e.entry.id !== COPILOT_CLI_DEFAULT && e.entry.id !== "auto");
-    const catalog = named.length ? await (opts.copilotCatalog ?? (() => readCopilotModelCatalog(undefined, which)))() : null;
-    const refused = catalog ? named.filter((e) => !catalog.includes(e.entry.id)) : [];
-    if (catalog) checks.push(refused.length ? bad("copilot-model", true, `the Copilot CLI does not offer model ${refused.map((e) => `"${e.entry.id}"`).join(", ")}`, `set id = "${COPILOT_CLI_DEFAULT}" for ${refused.map((e) => e.entry.id).join(", ")} in ${mp}   or   jarvis config preset <name>`) : ok("copilot-model", false, `${named.map((e) => e.entry.id).join(", ")} offered by Copilot`));
+    const chatModel = configuredChatModel();
+    const copilotIds = [...new Set([...named.map((e) => e.entry.id), ...(chatModel ? [chatModel] : [])])]
+      .filter((id) => id !== COPILOT_CLI_DEFAULT && id !== "auto");
+    const catalog = copilotIds.length ? await (opts.copilotCatalog ?? (() => readCopilotModelCatalog(undefined, which)))() : null;
+    const refusedIds = catalog ? copilotIds.filter((id) => !catalog.includes(id)) : [];
+    const refused = catalog ? named.filter((e) => refusedIds.includes(e.entry.id)) : [];
+    if (catalog) {
+      if (refusedIds.length) {
+        const fixes = [
+          refused.length ? `set id = "${COPILOT_CLI_DEFAULT}" for ${refused.map((e) => e.entry.id).join(", ")} in ${mp}   or   jarvis config preset <name>` : null,
+          chatModel && refusedIds.includes(chatModel) ? (process.env.JARVIS_CHAT_MODEL ? "unset JARVIS_CHAT_MODEL" : `jarvis config set-chat-model ${COPILOT_CLI_DEFAULT}`) : null,
+        ].filter((fix): fix is string => fix !== null);
+        checks.push(bad("copilot-model", true, `the Copilot CLI does not offer model ${refusedIds.map((id) => `"${id}"`).join(", ")}`, fixes.join("   and   ")));
+      } else {
+        checks.push(ok("copilot-model", false, `${copilotIds.join(", ")} offered by Copilot`));
+      }
+    }
     // An openai-compat server can list its models and still refuse the configured id at chat time, so ask it once.
     const compat = router.entries.filter((e) => e.available && e.entry.provider === "openai-compat");
     const timeoutMs = opts.chatProbeTimeoutMs ?? CHAT_PROBE_TIMEOUT_MS;
