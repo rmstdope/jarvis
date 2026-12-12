@@ -270,7 +270,7 @@ async function probeOpenaiChat(e: RouterEntry, timeoutMs: number): Promise<ChatP
     return { kind: "accepted" };
   } catch (err) {
     if (err instanceof TruncationError) return { kind: "accepted" }; // it answered; the probe's short budget cut it off
-    if (err instanceof ChatHttpError) return err.status === 400 || err.status === 404 ? { kind: "refused", reason: err.reason } : { kind: "unknown", reason: err.reason };
+    if (err instanceof ChatHttpError) return { kind: err.code === "model-refused" ? "refused" : "unknown", reason: err.reason };
     if ((err as Error).name === "TimeoutError") return { kind: "unknown", reason: `no answer within ${timeoutMs / 1000} s` };
     return { kind: "unknown", reason: (err as Error).message };
   }

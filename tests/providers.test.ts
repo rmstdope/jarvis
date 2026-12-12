@@ -86,6 +86,10 @@ describe("openai-compatible provider", () => {
     responder = () => { throw new Error("offline"); };
     const p = openaiCompatProvider("openai-compat", { baseUrl: "http://openai.test/v1" });
     await expect(p.complete("m", "hi")).rejects.toMatchObject({ code: "provider-unavailable" });
+    // a timeout is not an unreachable server: it carries no code, so doctor is not offered for it
+    responder = () => { throw new DOMException("timed out", "TimeoutError"); };
+    const slow = await p.complete("m", "hi").then(() => null, (e: Error) => e);
+    expect(slow?.name).toBe("TimeoutError");
   });
 });
 
@@ -106,6 +110,8 @@ describe("local (Ollama) provider", () => {
     await expect(p.complete("qwen3:8b", "hi")).rejects.toMatchObject({ code: "provider-error" });
     responder = () => { throw new Error("offline"); };
     await expect(p.complete("qwen3:8b", "hi")).rejects.toMatchObject({ code: "provider-unavailable" });
+    responder = () => { throw new DOMException("timed out", "TimeoutError"); };
+    await expect(p.complete("qwen3:8b", "hi")).rejects.toHaveProperty("name", "TimeoutError");
   });
   test("availability from /api/tags with :latest tolerance and a 10 s cache; unreachable → empty", async () => {
     let n = 0;
@@ -131,6 +137,8 @@ describe("copilot provider", () => {
     await expect(refused.complete("gpt-4.1", "p")).rejects.toMatchObject({ code: "model-refused" });
     const offline = copilotProvider(async () => ({ code: 1, stdout: "", stderr: "connect ECONNREFUSED 127.0.0.1:443" }), () => "/bin/copilot");
     await expect(offline.complete("gpt", "p")).rejects.toMatchObject({ code: "provider-unavailable" });
+    const notFound = copilotProvider(async () => ({ code: 127, stdout: "", stderr: "copilot: command not found" }), () => "/bin/copilot");
+    await expect(notFound.complete("gpt", "p")).rejects.toMatchObject({ code: "provider-unavailable" });
     const missing = copilotProvider(async () => { throw new Error("Executable not found"); }, () => "/bin/copilot");
     await expect(missing.complete("gpt", "p")).rejects.toMatchObject({ code: "provider-unavailable" });
   });

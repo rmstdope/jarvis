@@ -45,7 +45,7 @@ export function stepFailure(step: string, failed: number, reason: string | Error
   return { step, failed, reason: message, doctor: code === "model-refused" || code === "provider-unavailable" };
 }
 
-/** Stable category for a note returned by sync. */
+/** Stable category for a note returned by sync. Mirrored in `web/src/api.ts`, which gives each kind its heading. */
 export type SyncNoteKind = "models-config" | "push" | "pull" | "duplicate" | "embedder" | "model-step" | "other";
 /** A sync message with its category and optional command, independent of its wording. */
 export interface SyncNote {
