@@ -143,7 +143,9 @@ config from live detection), probes every entry's availability once in parallel 
 resolves synchronously: quality floor → `bestFor` affinity → provider preference → cheapest sufficient
 quality. `TruncationError` (the output cap was hit) is a deterministic signal, never retried; ENRICH
 falls back once to a summary-only prompt instead. Six shipped presets under `docs/examples/models/`
-cover common hardware, and `jarvis doctor` reports which task kinds resolve to nothing.
+cover common hardware, and `jarvis doctor` reports which task kinds resolve to nothing. Callers a
+model is only an extra to take the router from `loadRouter()` (`src/providers/index.ts`): a
+`models.toml` that cannot be loaded gives no router and a note naming the file, never a failure.
 
 ### 2.4 The pipeline
 
@@ -310,7 +312,7 @@ src/cli.ts              command registry (thin)
 src/server.ts           Bun.serve routes for capture/search/browse/items/briefings/presentations/tasks/links/sync
 src/http.ts             route registry + JSON helpers (no import cycles)
 src/core/               all pipeline logic, config, git, search, tasks, initiatives, links, doctor, init, inbox
-src/providers/          provider facade, models.toml, router, process-wide getRouter()
+src/providers/          provider facade, models.toml, router, process-wide getRouter() and loadRouter()
 src/briefings/          parser, frontmatter, toc, markdown, diagrams, components, render, store, confluence
 src/chat/               ACP client, chat sessions, action blocks and executors, change log, streaming routes
 src/producers/          pdf, youtube, transcript, whisper, meeting

@@ -12,7 +12,7 @@ export const timing = { undoMs: UNDO_MS };
 /** Tied boxes show this many rows before "Show all". */
 export const SHOWN = 10;
 
-type Suggest = { state: "loading" } | { state: "nomodel" } | { state: "ready"; items: InitiativeSuggestion[] };
+type Suggest = { state: "loading" } | { state: "nomodel" } | { state: "unloadable"; file: string } | { state: "ready"; items: InitiativeSuggestion[] };
 type BoxKey = "through" | "direct" | "suggested";
 
 /** The initiative's tab; a missing initiative throws the 404 the document view turns into its "isn't here any more" state. */
@@ -66,6 +66,7 @@ export async function initiativePage(id: string, ctx: DocCtx): Promise<DocPage> 
     const suggestBody = suggest.state === "loading"
       ? [h("div", { class: "jv-sk-rows" }, h("div", { class: "muted small" }, "Looking for captures that belong…"), h("div", { class: "jv-sk w90" }), h("div", { class: "jv-sk w60" }))]
       : suggest.state === "nomodel" ? [empty("No model is available, so nothing is suggested.")]
+      : suggest.state === "unloadable" ? [empty(`Nothing is suggested: ${suggest.file} could not be loaded.`)]
       : sugRows.length === 0 ? [empty("Nothing else seems to belong yet.")]
       : folded("suggested", sugRows.map((s) => h("div", { class: "jv-trow jv-sug" }, h("div", { class: "jv-sugmain" }, h("a", { href: itemHref(s), title: s.title }, s.title), h("div", { class: "jv-via" }, s.reason)),
         h("button", { class: "jv-accept", "data-sug": s.id, disabled: accepting.has(s.id) ? "" : null, onClick: () => void accept(s) }, accepting.has(s.id) ? "Accepting…" : "Accept"))));
@@ -230,6 +231,6 @@ export async function initiativePage(id: string, ctx: DocCtx): Promise<DocPage> 
   }
 
   draw();
-  void api.initiativeSuggest(id).then((r) => { suggest = r.model ? { state: "ready", items: r.suggestions } : { state: "nomodel" }; draw(); }, () => { suggest = { state: "ready", items: [] }; draw(); });
+  void api.initiativeSuggest(id).then((r) => { suggest = r.unloadable ? { state: "unloadable", file: r.unloadable } : r.model ? { state: "ready", items: r.suggestions } : { state: "nomodel" }; draw(); }, () => { suggest = { state: "ready", items: [] }; draw(); });
   return { el: host, title: d.initiative.title, kind: "Initiative" };
 }
