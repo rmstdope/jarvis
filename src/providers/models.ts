@@ -78,8 +78,10 @@ export function modelsSignature(): string {
   }
 }
 
-function asQuality(q: unknown): Quality {
-  return q === "cheap" || q === "standard" || q === "high" ? q : "standard";
+function asQuality(q: unknown, onInvalid: (value: unknown) => void): Quality {
+  if (q === "cheap" || q === "standard" || q === "high") return q;
+  if (q !== undefined) onInvalid(q);
+  return "standard";
 }
 function asEffort(e: unknown, where: string): ReasoningEffort | undefined {
   if (e === undefined) return undefined;
@@ -96,27 +98,88 @@ function keyState(v: unknown): "ok" | "missing" | "bad" {
   return isKey(v) ? "ok" : v === undefined ? "missing" : "bad";
 }
 
+/** A TOML syntax error, distinct from a valid document with an invalid model value. */
+export class ModelsTomlSyntaxError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ModelsTomlSyntaxError";
+  }
+}
+
 /**
- * Parse models.toml. Entries whose provider/id is missing, empty or not a string, and a single `[model]` table,
- * are dropped; `jarvis doctor` names them and misspelt ones ({@link ignoredModelsEntries}). Throws on malformed
- * TOML ({@link modelsTomlError}).
+ * Parse models.toml, returning the values kept and, in `ignored`, what was dropped or replaced and why: tables,
+ * `[[model]]` entries, preference entries, an invalid quality and unknown task names. An optional field of the
+ * wrong type (and reasoning effort on a non-copilot model) is left out without a diagnostic. Throws on malformed
+ * TOML or an invalid reasoning effort.
  */
-export function parseModelsToml(text: string): { preference: ProviderName[]; models: ModelEntry[] } {
-  const t = Bun.TOML.parse(text) as { preference?: unknown; model?: Record<string, unknown>[] };
-  const preference = Array.isArray(t.preference) ? (t.preference.filter((p) => PROVIDER_NAMES.includes(p as ProviderName)) as ProviderName[]) : DEFAULT_PREFERENCE;
+export function parseModelsToml(text: string): { preference: ProviderName[]; models: ModelEntry[]; ignored: string[] } {
+  let t: { preference?: unknown; model?: unknown; models?: unknown };
+  try {
+    t = Bun.TOML.parse(text) as typeof t;
+  } catch (e) {
+    throw new ModelsTomlSyntaxError(e instanceof Error ? e.message : String(e));
+  }
+  const ignored: string[] = [];
+  if (t.models !== undefined) {
+    const tables = Array.isArray(t.models) && t.models.some((value) => !!value && typeof value === "object");
+    ignored.push(tables ? "the [[models]] table" : "the models key");
+  }
+  if (t.preference !== undefined && !Array.isArray(t.preference)) ignored.push("the preference value");
+  const preference = Array.isArray(t.preference)
+    ? t.preference.filter((p) => {
+        const valid = PROVIDER_NAMES.includes(p as ProviderName);
+        if (!valid) ignored.push(`preference entry ${JSON.stringify(p)}`);
+        return valid;
+      }) as ProviderName[]
+    : DEFAULT_PREFERENCE;
+  if (t.model !== undefined && !Array.isArray(t.model)) ignored.push("the [model] table");
   const models: ModelEntry[] = [];
-  for (const m of Array.isArray(t.model) ? t.model : []) {
-    if (!m || !isKey(m.provider) || !isKey(m.id) || !PROVIDER_NAMES.includes(m.provider as ProviderName)) continue;
+  const entries = Array.isArray(t.model) ? (t.model as Record<string, unknown>[]) : [];
+  for (const [i, m] of entries.entries()) {
+    if (!m || typeof m !== "object") {
+      ignored.push(`the [[model]] #${i + 1} is not a table`);
+      continue;
+    }
+    if (!isKey(m.provider) || !isKey(m.id) || !PROVIDER_NAMES.includes(m.provider as ProviderName)) {
+      const provider = keyState(m.provider);
+      const id = keyState(m.id);
+      const wrong = (key: string, state: "missing" | "bad"): string => (state === "missing" ? `missing ${key}` : `whose ${key} is empty or not a string`);
+      if (provider !== "ok" && id !== "ok") {
+        const both =
+          provider === id
+            ? provider === "missing"
+              ? "missing provider and id"
+              : "whose provider and id are empty or not strings"
+            : provider === "missing"
+              ? "missing provider, with an id that is empty or not a string"
+              : "missing id, with a provider that is empty or not a string";
+        ignored.push(`the [[model]] #${i + 1} ${both}`);
+      } else if (provider !== "ok") ignored.push(`the [[model]] with id "${m.id}" ${wrong("provider", provider)}`);
+      else if (!PROVIDER_NAMES.includes(m.provider as ProviderName)) ignored.push(`the [[model]] with provider "${m.provider}"${id === "ok" ? ` (${m.id})` : ` ${wrong("id", id)}`}`);
+      else if (id !== "ok") ignored.push(`the [[model]] with provider "${m.provider}" ${wrong("id", id)}`);
+      continue;
+    }
     const where = `models.toml [[model]] ${m.provider}:${m.id}`;
-    const entry: ModelEntry = { provider: m.provider as ProviderName, id: m.id, quality: asQuality(m.quality) };
+    const entry: ModelEntry = {
+      provider: m.provider as ProviderName,
+      id: m.id,
+      quality: asQuality(m.quality, (value) => ignored.push(`the [[model]] with provider "${m.provider}" (${m.id}) has invalid quality ${JSON.stringify(value)}`)),
+    };
     if (Array.isArray(m.langs)) entry.langs = m.langs.map(String);
-    if (Array.isArray(m.bestFor)) entry.bestFor = m.bestFor.filter((k) => TASK_KINDS.includes(k as TaskKind)) as TaskKind[];
+    if (Array.isArray(m.bestFor)) {
+      entry.bestFor = m.bestFor.filter((k) => {
+        const valid = TASK_KINDS.includes(k as TaskKind);
+        if (!valid) ignored.push(`the [[model]] with provider "${m.provider}" (${m.id}) has unknown bestFor ${JSON.stringify(k)}`);
+        return valid;
+      }) as TaskKind[];
+    }
     if (m.provider === "copilot") {
       entry.reasoningEffort = asEffort(m.reasoningEffort, where);
       if (m.reasoningEffortByTask && typeof m.reasoningEffortByTask === "object") {
         entry.reasoningEffortByTask = {};
         for (const [k, v] of Object.entries(m.reasoningEffortByTask as Record<string, unknown>)) {
           if (TASK_KINDS.includes(k as TaskKind)) entry.reasoningEffortByTask[k as TaskKind] = asEffort(v, where);
+          else ignored.push(`the [[model]] with provider "${m.provider}" (${m.id}) has unknown reasoningEffortByTask ${JSON.stringify(k)}`);
         }
       }
     }
@@ -125,57 +188,7 @@ export function parseModelsToml(text: string): { preference: ProviderName[]; mod
     if (m.extraBody && typeof m.extraBody === "object") entry.extraBody = m.extraBody as Record<string, unknown>;
     models.push(entry);
   }
-  return { preference: preference.length ? preference : DEFAULT_PREFERENCE, models };
-}
-
-/** The TOML parser's message when `text` is not valid TOML, else null; `jarvis doctor` shows it. */
-export function modelsTomlError(text: string): string | null {
-  try {
-    Bun.TOML.parse(text);
-    return null;
-  } catch (e) {
-    return e instanceof Error ? e.message : String(e);
-  }
-}
-
-/**
- * The entries {@link parseModelsToml} skips, each named as a person would find it in the file:
- * a `models` table or key and a single `[model]` table (the parser reads `[[model]]`), every `[[model]]`
- * whose provider is not one of {@link PROVIDER_NAMES}, and every `[[model]]` whose provider or id is missing, or
- * present but empty or not a string, each said as such (named by the key it does have, or by its 1-based position
- * when it has neither). Empty when none occurs; malformed TOML is {@link modelsTomlError}'s to report.
- */
-export function ignoredModelsEntries(text: string): string[] {
-  let t: { models?: unknown; model?: unknown };
-  try {
-    t = Bun.TOML.parse(text) as typeof t;
-  } catch {
-    return [];
-  }
-  const ignored: string[] = [];
-  if (t.models !== undefined) ignored.push(Array.isArray(t.models) ? "the [[models]] table" : "the models key");
-  if (t.model !== undefined && !Array.isArray(t.model)) ignored.push("the [model] table");
-  const entries = Array.isArray(t.model) ? (t.model as Record<string, unknown>[]) : [];
-  entries.forEach((m, i) => {
-    if (!m || typeof m !== "object") return;
-    const provider = keyState(m.provider);
-    const id = keyState(m.id);
-    const wrong = (key: string, state: "missing" | "bad"): string => (state === "missing" ? `missing ${key}` : `whose ${key} is empty or not a string`);
-    if (provider !== "ok" && id !== "ok") {
-      const both =
-        provider === id
-          ? provider === "missing"
-            ? "missing provider and id"
-            : "whose provider and id are empty or not strings"
-          : provider === "missing"
-            ? "missing provider, with an id that is empty or not a string"
-            : "missing id, with a provider that is empty or not a string";
-      ignored.push(`the [[model]] #${i + 1} ${both}`);
-    } else if (provider !== "ok") ignored.push(`the [[model]] with id "${m.id}" ${wrong("provider", provider)}`);
-    else if (!PROVIDER_NAMES.includes(m.provider as ProviderName)) ignored.push(`the [[model]] with provider "${m.provider}"${id === "ok" ? ` (${m.id})` : ` ${wrong("id", id)}`}`);
-    else if (id !== "ok") ignored.push(`the [[model]] with provider "${m.provider}" ${wrong("id", id)}`);
-  });
-  return ignored;
+  return { preference: preference.length ? preference : DEFAULT_PREFERENCE, models, ignored };
 }
 
 function tomlInline(v: unknown): string {
@@ -269,7 +282,7 @@ export async function loadModelsConfig(detect: DetectOpts = {}): Promise<ModelsC
     } catch (e) {
       throw new ModelsConfigError(p, e instanceof Error ? e.message : String(e));
     }
-    return { ...parsed, source: "file", path: p };
+    return { preference: parsed.preference, models: parsed.models, source: "file", path: p };
   }
   return { ...(await detectModels(detect)), source: "detected" };
 }

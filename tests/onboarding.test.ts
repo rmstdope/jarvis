@@ -119,12 +119,15 @@ describe("doctor", () => {
   });
   test("models-config warns about a [[models]] table and an unknown provider the parser ignores", async () => {
     const mp = join(home, "models.toml");
-    writeFileSync(mp, 'preference = ["local"]\n\n[[models]]\nprovider = "local"\nid = "qwen3:8b"\n\n[[model]]\nprovider = "ollama"\nid = "gemma4:26b"\n\n[[model]]\nprovider = "local"\nid = "qwen3:14b"\n');
+    writeFileSync(mp, 'preference = ["local", "elsewhere"]\n\n[[models]]\nprovider = "local"\nid = "qwen3:8b"\n\n[[model]]\nprovider = "ollama"\nid = "gemma4:26b"\n\n[[model]]\nprovider = "local"\nid = "qwen3:invalid-metadata"\nquality = "excellent"\nbestFor = ["not-a-task"]\n\n[[model]]\nprovider = "local"\nid = "qwen3:14b"\n');
     const check = (await doctor({ coreOnly: true })).checks.find((c) => c.name === "models-config")!;
     expect(check.status).toBe("warn");
     expect(check.detail).toContain(mp);
     expect(check.detail).toContain("[[models]]");
     expect(check.detail).toContain('provider "ollama" (gemma4:26b)');
+    expect(check.detail).toContain('preference entry "elsewhere"');
+    expect(check.detail).toContain('quality "excellent"');
+    expect(check.detail).toContain('bestFor "not-a-task"');
     expect(check.detail).not.toContain("qwen3:14b");
     expect(check.fix).toContain("[[model]]");
     expect(check.fix).toContain("local, copilot or openai-compat");
@@ -162,6 +165,65 @@ describe("doctor", () => {
   });
   test("parseModelsToml drops a [[model]] with an empty id, as doctor reports it (jv-cdi)", () => {
     expect(parseModelsToml('[[model]]\nprovider = "local"\nid = ""\n').models).toEqual([]);
+  });
+  test("parseModelsToml reports every ignored models.toml input in the parse result", () => {
+    const cases: {
+      name: string;
+      text: string;
+      ignored: string[];
+      models: ReturnType<typeof parseModelsToml>["models"];
+      preference?: ReturnType<typeof parseModelsToml>["preference"];
+    }[] = [
+      { name: "the [[models]] table", text: '[[models]]\nprovider = "local"\nid = "ignored"\n', ignored: ["the [[models]] table"], models: [] },
+      { name: "the models key", text: 'models = []\n', ignored: ["the models key"], models: [] },
+      { name: "the [model] table", text: '[model]\nprovider = "local"\nid = "ignored"\n', ignored: ["the [model] table"], models: [] },
+      { name: "a non-table model entry", text: 'model = ["ignored"]\n', ignored: ["the [[model]] #1 is not a table"], models: [] },
+      { name: "missing provider and id", text: "[[model]]\n", ignored: ["the [[model]] #1 missing provider and id"], models: [] },
+      { name: "missing provider", text: '[[model]]\nid = "m"\n', ignored: ['the [[model]] with id "m" missing provider'], models: [] },
+      { name: "provider that is not a string", text: '[[model]]\nprovider = 1\nid = "m"\n', ignored: ['the [[model]] with id "m" whose provider is empty or not a string'], models: [] },
+      { name: "empty provider", text: '[[model]]\nprovider = ""\nid = "m"\n', ignored: ['the [[model]] with id "m" whose provider is empty or not a string'], models: [] },
+      { name: "non-string provider and missing id", text: "[[model]]\nprovider = 1\n", ignored: ["the [[model]] #1 missing id, with a provider that is empty or not a string"], models: [] },
+      { name: "missing provider and non-string id", text: "[[model]]\nid = 1\n", ignored: ["the [[model]] #1 missing provider, with an id that is empty or not a string"], models: [] },
+      { name: "both provider and id are invalid", text: '[[model]]\nprovider = 1\nid = ""\n', ignored: ["the [[model]] #1 whose provider and id are empty or not strings"], models: [] },
+      { name: "missing id", text: '[[model]]\nprovider = "local"\n', ignored: ['the [[model]] with provider "local" missing id'], models: [] },
+      { name: "id that is not a string", text: '[[model]]\nprovider = "local"\nid = 1\n', ignored: ['the [[model]] with provider "local" whose id is empty or not a string'], models: [] },
+      { name: "empty id", text: '[[model]]\nprovider = "local"\nid = ""\n', ignored: ['the [[model]] with provider "local" whose id is empty or not a string'], models: [] },
+      { name: "unknown provider", text: '[[model]]\nprovider = "ollama"\nid = "m"\n', ignored: ['the [[model]] with provider "ollama" (m)'], models: [] },
+      { name: "unknown provider and missing id", text: '[[model]]\nprovider = "ollama"\n', ignored: ['the [[model]] with provider "ollama" missing id'], models: [] },
+      {
+        name: "invalid quality",
+        text: '[[model]]\nprovider = "local"\nid = "m"\nquality = "excellent"\n',
+        ignored: ['the [[model]] with provider "local" (m) has invalid quality "excellent"'],
+        models: [{ provider: "local", id: "m", quality: "standard" }],
+      },
+      {
+        name: "unknown preference entry",
+        text: 'preference = ["local", "elsewhere"]\n',
+        ignored: ['preference entry "elsewhere"'],
+        models: [],
+        preference: ["local"],
+      },
+      { name: "preference value that is not an array", text: 'preference = "local"\n', ignored: ["the preference value"], models: [] },
+      {
+        name: "unknown bestFor",
+        text: '[[model]]\nprovider = "local"\nid = "m"\nbestFor = ["summary", "not-a-task"]\n',
+        ignored: ['the [[model]] with provider "local" (m) has unknown bestFor "not-a-task"'],
+        models: [{ provider: "local", id: "m", quality: "standard", bestFor: ["summary"] }],
+      },
+      {
+        name: "unknown reasoningEffortByTask task",
+        text: '[[model]]\nprovider = "copilot"\nid = "m"\nreasoningEffortByTask = { summary = "high", not-a-task = "low" }\n',
+        ignored: ['the [[model]] with provider "copilot" (m) has unknown reasoningEffortByTask "not-a-task"'],
+        models: [{ provider: "copilot", id: "m", quality: "standard", reasoningEffort: undefined, reasoningEffortByTask: { summary: "high" } }],
+      },
+    ];
+
+    for (const c of cases) {
+      const parsed = parseModelsToml(c.text);
+      expect(parsed.ignored, c.name).toEqual(c.ignored);
+      expect(parsed.models, c.name).toEqual(c.models);
+      if (c.preference !== undefined) expect(parsed.preference, c.name).toEqual(c.preference);
+    }
   });
   test("a models.toml doctor cannot read is reported in models-config, not thrown (jv-3ah)", async () => {
     const mp = join(home, "models.toml");
