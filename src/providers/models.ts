@@ -79,7 +79,7 @@ export function modelsSignature(): string {
 }
 
 function asQuality(q: unknown, onInvalid: (value: unknown) => void): Quality {
-  if (q === "cheap" || q === "standard" || q === "high") return q;
+  if (typeof q === "string" && Object.hasOwn(QUALITY_RANK, q)) return q as Quality;
   if (q !== undefined) onInvalid(q);
   return "standard";
 }
