@@ -6,7 +6,7 @@ import { COPILOT_CLI_DEFAULT } from "../providers/copilot.ts";
 import { ActionFilter, resolveRefs, type ParsedAction } from "./action-blocks.ts";
 import { TOOLS, isTranscriptFile, runTool } from "./actions.ts";
 import { ChangeLog, type Change } from "./changes.ts";
-import { loadConfig, loadTeamConfig } from "../core/config.ts";
+import { configuredChatModel, loadTeamConfig } from "../core/config.ts";
 import { ftsQuery, keywordSearchRaw } from "../core/search.ts";
 import { openDb } from "../core/db.ts";
 import { readDocFile } from "../core/docs.ts";
@@ -125,7 +125,7 @@ export interface ChatSession {
 
 /** The configured chat model id (`JARVIS_CHAT_MODEL`, else config `chatModel`); default lets Copilot pick its account model. */
 export function chatModel(): string {
-  return process.env.JARVIS_CHAT_MODEL || loadConfig().chatModel || COPILOT_CLI_DEFAULT;
+  return configuredChatModel() ?? COPILOT_CLI_DEFAULT;
 }
 
 const STOP = new Set("a an the and or of to in on for with is are was were be been it this that these those i you we they he she what which who whom how why when where do does did can could should would will shall may might about from by as at into over under not no yes me my our your their its than then there here up down out off just so if but".split(" "));

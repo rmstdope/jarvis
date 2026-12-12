@@ -76,7 +76,6 @@ export function copilotAcpArgs(modelId: string): string[] {
     "--available-tools=",
     ...shared.hardening,
     "--no-auto-update",
-    ...shared.effort,
   ];
 }
 

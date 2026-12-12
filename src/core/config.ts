@@ -92,6 +92,10 @@ export function resolvePort(explicit?: number | string): number {
   const n = Number(explicit ?? loadConfig().port ?? DEFAULT_PORT);
   return Number.isFinite(n) && n > 0 ? n : DEFAULT_PORT;
 }
+/** The chat model the user chose (`JARVIS_CHAT_MODEL`, else config `chatModel`), or undefined when neither is set. */
+export function configuredChatModel(): string | undefined {
+  return process.env.JARVIS_CHAT_MODEL || loadConfig().chatModel || undefined;
+}
 export function resolveRole(): "consumer" | "publisher" {
   return loadConfig().projectionRole ?? "consumer";
 }
