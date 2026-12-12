@@ -162,6 +162,7 @@ describe("sync", () => {
     (q(".modal input") as HTMLInputElement).click();
     qa(".modal button").find((b) => b.textContent === "Sync")!.click();
     await env.tick(30);
+    expect(localStorage.getItem("jv.sync.noconfirm")).toBe("1");
     expect(q(".toast").textContent).toBe("Synced: 1 captured, 0 enriched, pulled, pushed");
     expect(q(".jv-syncline").textContent).toBe("Synced just now");
     q(".jv-sync").click();
@@ -171,7 +172,7 @@ describe("sync", () => {
   const heads = () => qa(".jv-note h4").map((e) => e.textContent);
   test("a sync's notes and failed model steps become cards; the summary toast stays and nothing is red (jv-5b3)", async () => {
     await boot();
-    localStorage.setItem("sb.sync.noconfirm", "1");
+    localStorage.setItem("jv.sync.noconfirm", "1");
     env.routes.set("POST /api/sync", () => ({ json: { ...syncOk, committed: 7, notes: [
       note("models-config", "/a/models.toml could not be loaded: x; model steps skipped", { fix: { before: "run ", command: "jarvis doctor", after: ", which names the broken entry" } }),
       note("model-step", "enrichment failed for 7 item(s): model was refused", { step: "enrich", fix: { before: "run ", command: "jarvis doctor", after: "" } }),
@@ -188,7 +189,7 @@ describe("sync", () => {
   });
   test("cards survive a reload until closed; a later sync replaces them, a clean one clears them (jv-5b3)", async () => {
     await boot();
-    localStorage.setItem("sb.sync.noconfirm", "1");
+    localStorage.setItem("jv.sync.noconfirm", "1");
     env.routes.set("POST /api/sync", () => ({ json: { ...syncOk, notes: [note("push", "push failed: nope")] } }));
     q(".jv-sync").click();
     await env.tick(30);
@@ -214,7 +215,7 @@ describe("sync", () => {
   });
   test("closing a card is remembered across a reload (jv-5b3)", async () => {
     await boot();
-    localStorage.setItem("sb.sync.noconfirm", "1");
+    localStorage.setItem("jv.sync.noconfirm", "1");
     env.routes.set("POST /api/sync", () => ({ json: { ...syncOk, notes: [note("push", "push failed: a"), note("pull", "pull failed (b); continuing local-only")] } }));
     q(".jv-sync").click();
     await env.tick(30);
@@ -226,7 +227,7 @@ describe("sync", () => {
   });
   test("a stopped or failed sync adds no cards and leaves the old ones (jv-5b3)", async () => {
     await boot();
-    localStorage.setItem("sb.sync.noconfirm", "1");
+    localStorage.setItem("jv.sync.noconfirm", "1");
     env.routes.set("POST /api/sync", () => ({ json: { ...syncOk, notes: [note("push", "push failed: a")] } }));
     q(".jv-sync").click();
     await env.tick(30);
@@ -243,7 +244,7 @@ describe("sync", () => {
   });
   test("a failed sync says so in the line; a running one is reported as today", async () => {
     await boot();
-    localStorage.setItem("sb.sync.noconfirm", "1");
+    localStorage.setItem("jv.sync.noconfirm", "1");
     env.routes.set("POST /api/sync", () => ({ status: 409, json: { error: "busy" } }));
     q(".jv-sync").click();
     await env.tick(30);

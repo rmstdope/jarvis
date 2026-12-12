@@ -13,7 +13,7 @@ export const KEY_FOLDED = "jv.folded";
 export const KEY_LAST_SYNC = "jv.lastSync";
 /** The cards a sync left open in the sidebar, kept so a reload still shows them (jv-5b3). */
 export const KEY_SYNC_NOTES = "jv.syncNotes";
-export const KEY_SYNC_SKIP = "sb.sync.noconfirm";
+export const KEY_SYNC_SKIP = "jv.sync.noconfirm";
 export const KEY_BROWSE = "jv.browse";
 export const KEY_INITIATIVES = "jv.initiatives";
 export const KEY_CAPTURE = "jv.capture";
