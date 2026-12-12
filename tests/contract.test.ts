@@ -10,6 +10,7 @@ import { closeInitiative } from "../src/core/initiatives.ts";
 import { ingest } from "../src/core/ingest.ts";
 import { setContext } from "../src/core/browse.ts";
 import { readDocFile, writeDocFile } from "../src/core/docs.ts";
+import { setRouterForTests } from "../src/providers/index.ts";
 import { clearEmbedder, tmpDataDir, useFakeEmbedder } from "./helpers.ts";
 import { fakeRouter } from "./fakeRouter.ts";
 import { mismatches, type ContractCase } from "./contractCheck.ts";
@@ -22,6 +23,9 @@ import { mismatches, type ContractCase } from "./contractCheck.ts";
 let t: ReturnType<typeof tmpDataDir>;
 let cases: ContractCase[];
 let realFetch: typeof fetch;
+/** What the service is given as its router; `undefined` makes it load models.toml itself. */
+let routed: typeof router | undefined;
+let savedEnv: NodeJS.ProcessEnv;
 /** The body of every request a client sent, by `METHOD /path`. */
 const sent = new Map<string, unknown[]>();
 
@@ -74,8 +78,28 @@ async function seed(dir: string) {
   return { lesson, shut, page: page.id, note, initiative, open, done, briefing, deck };
 }
 
+/** `call` against a service whose models.toml cannot be loaded. */
+async function withUnloadableModels<T>(call: () => Promise<T>): Promise<T> {
+  const file = join(t.dir, "models.toml");
+  writeFileSync(file, "[[model\n");
+  process.env.JARVIS_MODELS = file;
+  setRouterForTests(undefined);
+  routed = undefined;
+  try {
+    return await call();
+  } finally {
+    setRouterForTests(null);
+    routed = router;
+  }
+}
+
 beforeAll(async () => {
   t = tmpDataDir();
+  // Nothing of the developer's own config; an author, so `/api/me` has a name to send.
+  savedEnv = { ...process.env };
+  process.env.JARVIS_HOME = t.dir;
+  process.env.JARVIS_AUTHOR = "ana";
+  routed = router;
   useFakeEmbedder();
   const ids = await seed(t.dir);
   realFetch = globalThis.fetch;
@@ -83,7 +107,7 @@ beforeAll(async () => {
     const url = new URL(input, "http://127.0.0.1:7281");
     const key = `${init?.method ?? "GET"} ${url.pathname}`;
     if (init?.body) sent.set(key, [...(sent.get(key) ?? []), JSON.parse(String(init.body))]);
-    return handle(new Request(url, init), { dataDir: t.dir, router });
+    return handle(new Request(url, init), { dataDir: t.dir, router: routed });
   }) as typeof fetch;
 
   // Computed specifier: the extension needs Chrome's types, which the core tree does not have.
@@ -118,6 +142,7 @@ beforeAll(async () => {
   await check("web", "initiatives", [["all"]]);
   await check("web", "initiative", [[ids.initiative], [ids.shut]]);
   await check("web", "initiativeSuggest", [[ids.initiative]]);
+  cases.at(-1)!.samples.push(await withUnloadableModels(() => web.initiativeSuggest(ids.initiative)));
   await check("web", "sync", [[]], { omits: ["counts"] });
   await check("web", "briefings", [[]]);
   await check("web", "briefing", [[ids.briefing], [ids.lesson]]);
@@ -164,6 +189,10 @@ beforeAll(async () => {
 
 afterAll(() => {
   globalThis.fetch = realFetch;
+  for (const k of ["JARVIS_HOME", "JARVIS_AUTHOR", "JARVIS_MODELS"]) {
+    if (savedEnv[k] === undefined) delete process.env[k];
+    else process.env[k] = savedEnv[k];
+  }
   t.cleanup();
   clearEmbedder();
 });
