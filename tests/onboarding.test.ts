@@ -8,6 +8,7 @@ import { setRouterForTests } from "../src/providers/index.ts";
 import { parseCopilotModelCatalog, readCopilotModelCatalog } from "../src/providers/copilot.ts";
 import { doctor, checkSqliteVec, checkJarvisCommand, formatDoctor } from "../src/core/doctor.ts";
 import { setEmbedderForTests } from "../src/core/embed.ts";
+import { ChatHttpError } from "../src/providers/openaiCompat.ts";
 import { EMBEDDING_DIMS, OMLX_EMBED_MODEL, OMLX_URL, OLLAMA_EMBED_MODEL } from "../src/core/constants.ts";
 import { init } from "../src/core/init.ts";
 import { loadConfig, resetConfigCache } from "../src/core/config.ts";
@@ -434,7 +435,7 @@ describe("doctor: an openai-compat model id the server refuses (jv-6sk)", () => 
     setRouterForTests(await compatRouter(["gone"]));
     const r = await doctor({ coreOnly: true, which: (b) => `/bin/${b}` });
     expect(r.checks.find((x) => x.name === "openai-model")).toMatchObject({ status: "fail", detail: 'the server refuses model "gone": The model `gone` does not exist or you do not have access to it.' });
-    expect(stepFailure("enrich", 1, "openai-compat chat failed (404): The model `gone` does not exist or you do not have access to it.").doctor).toBe(true);
+    expect(stepFailure("enrich", 1, new ChatHttpError(404, "The model `gone` does not exist or you do not have access to it.", "openai-compat")).doctor).toBe(true);
   });
 
   test("a server error or a timeout is a warning, not a refused id, and the model stays available", async () => {

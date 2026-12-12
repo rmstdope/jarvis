@@ -93,7 +93,8 @@ export async function main(argv: string[]): Promise<number> {
 import { join as _join } from "node:path";
 import { existsSync as _exists } from "node:fs";
 import { resolvePort } from "./core/config.ts";
-import { dedupScan, processContent, sync, type StepFailure } from "./core/sync.ts";
+import { dedupScan, processContent, sync, type StepFailure, type SyncNote } from "./core/sync.ts";
+import { fixSentence } from "./providers/types.ts";
 import { startServer } from "./server.ts";
 
 register("serve", "serve [--port]", async ({ dataDir, flags }) => {
@@ -117,9 +118,15 @@ register("sync", "sync [--no-push]", async ({ dataDir, flags }) => {
   if (r.reindexed) console.log(`indexed ${r.reindexed.docsIndexed} doc(s), embedded ${r.reindexed.chunksEmbedded} chunk(s)`);
   for (const [k, v] of Object.entries(r.counts)) console.log(`${k}: ${JSON.stringify(v)}`);
   for (const c of r.collisions) console.log(`⚠ collision ${c.source_url}: ${c.ids.join(", ")}`);
-  for (const n of r.notes) console.log(`note: ${n}`);
+  for (const n of r.notes) if (n.kind !== "model-step") printSyncNote(n);
   printFailures(r.failures);
 });
+
+/** A models-config note carries its fix on a second line; every other message already says what to run. */
+function printSyncNote(note: SyncNote): void {
+  console.log(`note: ${note.message}`);
+  if (note.kind === "models-config" && note.fix) console.log(`fix: ${fixSentence(note.fix)}`);
+}
 
 /** One ⚠ line per failed model step, pointing at doctor only when it has the fix. */
 function printFailures(failures: StepFailure[]): void {
@@ -131,7 +138,7 @@ const processCmd: Parameters<typeof register>[2] = async ({ dataDir }) => {
   console.log(`indexed ${r.reindexed.docsIndexed} doc(s), embedded ${r.reindexed.chunksEmbedded + (r.reindexedAgain?.chunksEmbedded ?? 0)} chunk(s)`);
   for (const [k, v] of Object.entries(r.counts)) console.log(`${k}: ${JSON.stringify(v)}`);
   for (const c of r.collisions) console.log(`⚠ collision ${c.source_url}: ${c.ids.join(", ")}`);
-  for (const n of r.notes) console.log(`note: ${n}`);
+  for (const n of r.notes) printSyncNote(n);
   printFailures(r.failures);
 };
 register("process", "process | pipeline  (local passes without git)", processCmd);

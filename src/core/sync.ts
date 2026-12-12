@@ -9,6 +9,7 @@ import { git, gitOk, hasIdentity, hasRemote, isWorkTree, unresolvedConflicts } f
 import { reindex, type ReindexResult } from "./reindex.ts";
 import { getRouter } from "../providers/index.ts";
 import { ModelsConfigError } from "../providers/models.ts";
+import { providerErrorCode, type Fix, type ProviderErrorCode } from "../providers/types.ts";
 
 export interface Collision {
   source_url: string;
@@ -38,12 +39,33 @@ export interface StepFailure {
   doctor: boolean;
 }
 
-/** Reasons `jarvis doctor` checks and prints a fix for: copilot-model and openai-model (a refused id) and models-available (unreachable). */
-const DOCTOR_FIXABLE = /is not available|model .*(does not exist|not found)|ECONNREFUSED|Unable to connect|Executable not found/i;
+/** Build a {@link StepFailure}; the provider's error code, not its wording, says whether doctor has the fix. */
+export function stepFailure(step: string, failed: number, reason: string | Error, code: ProviderErrorCode | undefined = providerErrorCode(reason)): StepFailure {
+  const message = reason instanceof Error ? reason.message : reason;
+  return { step, failed, reason: message, doctor: code === "model-refused" || code === "provider-unavailable" };
+}
 
-/** Build a {@link StepFailure}, marking whether doctor has its fix. */
-export function stepFailure(step: string, failed: number, reason: string): StepFailure {
-  return { step, failed, reason, doctor: DOCTOR_FIXABLE.test(reason) };
+/** Stable category for a note returned by sync. */
+export type SyncNoteKind = "models-config" | "push" | "pull" | "duplicate" | "embedder" | "model-step" | "other";
+/** A sync message with its category and optional command, independent of its wording. */
+export interface SyncNote {
+  kind: SyncNoteKind;
+  message: string;
+  fix?: Fix;
+  /** The failed model step, on a `model-step` note. */
+  step?: string;
+}
+
+const STEP_WORDS: Record<string, { label: string; unit: string }> = {
+  enrich: { label: "enrichment", unit: "item(s)" },
+  refine: { label: "link refinement", unit: "batch(es)" },
+};
+
+/** The note for a model step that failed. */
+function failureNote(f: StepFailure): SyncNote {
+  const words = STEP_WORDS[f.step] ?? { label: f.step, unit: "time(s)" };
+  const message = `${words.label} failed for ${f.failed} ${words.unit}${f.reason ? `: ${f.reason.replace(/\.$/, "")}` : ""}`;
+  return { kind: "model-step", step: f.step, message, ...(f.doctor ? { fix: { before: "run ", command: "jarvis doctor", after: "" } } : {}) };
 }
 
 /** Pluggable authoring passes (enrich, edges, refine) registered by later modules. */
@@ -53,7 +75,7 @@ export interface ProcessContext {
   consumer: boolean;
   router?: unknown;
   counts: Record<string, unknown>;
-  notes: string[];
+  notes: SyncNote[];
   failures: StepFailure[];
 }
 export type ProcessPass = { name: string; needsRouter?: boolean; authoring?: boolean; run: (ctx: ProcessContext) => Promise<{ changedFiles?: boolean } | void> };
@@ -72,7 +94,7 @@ export interface ProcessResult {
   reindexedAgain?: ReindexResult;
   collisions: Collision[];
   counts: Record<string, unknown>;
-  notes: string[];
+  notes: SyncNote[];
   failures: StepFailure[];
   enrichedFiles: boolean;
 }
@@ -81,13 +103,12 @@ export interface ProcessResult {
  * The process-wide router, or none when models.toml cannot be loaded: every model step is optional, so a broken
  * models.toml skips them with a note naming the file and a doctor fix line instead of failing the sync.
  */
-async function loadRouter(notes: string[]): Promise<unknown> {
+async function loadRouter(notes: SyncNote[]): Promise<unknown> {
   try {
     return await getRouter();
   } catch (e) {
     if (!(e instanceof ModelsConfigError)) throw e;
-    // The error's own wording: its summary, what sync did about it, then the fix line its message ends with.
-    notes.push(`${e.summary}; model steps skipped${e.message.slice(e.summary.length)}`);
+    notes.push({ kind: "models-config", message: `${e.summary}; model steps skipped`, fix: e.fix });
     return undefined;
   }
 }
@@ -95,13 +116,13 @@ async function loadRouter(notes: string[]): Promise<unknown> {
 /** reindex → (enrich → reindex) → edges → refine → dedup scan. Also `jarvis process`. */
 export async function processContent(dataDir: string, opts: { router?: unknown; db?: Database } = {}): Promise<ProcessResult> {
   const consumer = isConsumer(dataDir);
-  const notes: string[] = [];
+  const notes: SyncNote[] = [];
   const router = opts.router === undefined && !consumer ? await loadRouter(notes) : opts.router;
   const db = opts.db ?? openDb(dataDir);
   const ctx: ProcessContext = { dataDir, db, consumer, router: router ?? undefined, counts: {}, notes, failures: [] };
   try {
     const reindexed = await reindex(dataDir, { db });
-    if (reindexed.embedError) ctx.notes.push(reindexed.embedError);
+    if (reindexed.embedError) ctx.notes.push({ kind: "embedder", message: reindexed.embedError });
     let enrichedFiles = false;
     let reindexedAgain: ReindexResult | undefined;
     for (const p of passes) {
@@ -129,7 +150,7 @@ export interface SyncResult {
   conflicted: string[];
   reindexed?: { docsIndexed: number; chunksEmbedded: number };
   collisions: Collision[];
-  notes: string[];
+  notes: SyncNote[];
   /** Model steps that failed; the sync still committed, pulled and pushed around them. */
   failures: StepFailure[];
   counts: Record<string, unknown>;
@@ -193,7 +214,7 @@ async function syncInner(dataDir: string, opts: { push?: boolean; router?: unkno
   const conflicts = unresolvedConflicts(dataDir);
   if (conflicts.length) {
     res.conflicted = conflicts;
-    res.notes.push("unresolved merge conflicts; resolve them and run sync again");
+    res.notes.push({ kind: "pull", message: "unresolved merge conflicts; resolve them and run sync again" });
     return res;
   }
   res.committed = commitAuthored(dataDir, (n) => `jarvis: capture ${n} item(s)`);
@@ -208,10 +229,10 @@ async function syncInner(dataDir: string, opts: { push?: boolean; router?: unkno
       const c = unresolvedConflicts(dataDir);
       if (c.length) {
         res.conflicted = c;
-        res.notes.push("merge conflict: resolve the listed files, commit, then sync again");
+        res.notes.push({ kind: "pull", message: "merge conflict: resolve the listed files, commit, then sync again" });
         return res;
       }
-      res.notes.push(`pull failed (${pull.stderr || pull.stdout}); continuing local-only`);
+      res.notes.push({ kind: "pull", message: `pull failed (${pull.stderr || pull.stdout}); continuing local-only` });
     }
   }
 
@@ -221,10 +242,10 @@ async function syncInner(dataDir: string, opts: { push?: boolean; router?: unkno
   res.counts = p.counts;
   res.notes.push(...p.notes);
   res.failures = p.failures;
-  if (p.collisions.length) res.notes.push(`${p.collisions.length} source_url collision(s): run \`jarvis dedup\``);
+  if (p.collisions.length) res.notes.push({ kind: "duplicate", message: `${p.collisions.length} source_url collision(s): run \`jarvis dedup\``, fix: { before: "run ", command: "jarvis dedup", after: "" } });
 
   if (!isConsumer(dataDir)) res.committedEnriched = commitAuthored(dataDir, (n) => `jarvis: enrich ${n} item(s)`);
-  if (loadTeamConfig(dataDir).projection.mode === "published") res.notes.push("published projection mode: snapshot publish/download is not implemented yet");
+  if (loadTeamConfig(dataDir).projection.mode === "published") res.notes.push({ kind: "other", message: "published projection mode: snapshot publish/download is not implemented yet" });
 
   if (opts.push !== false && remote && pullOk) {
     let push = git(dataDir, ["push", "-q"]);
@@ -236,7 +257,8 @@ async function syncInner(dataDir: string, opts: { push?: boolean; router?: unkno
       }
     }
     if (push.code === 0) res.pushed = true;
-    else res.notes.push(`push failed: ${push.stderr || push.stdout}`);
+    else res.notes.push({ kind: "push", message: `push failed: ${push.stderr || push.stdout}` });
   }
+  res.notes.push(...res.failures.map(failureNote)); // last: the sidebar lists them after everything else
   return res;
 }

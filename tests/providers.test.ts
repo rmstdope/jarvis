@@ -70,15 +70,22 @@ describe("openai-compatible provider", () => {
     responder = () => new Response(JSON.stringify({ error: { message: 'Model "gpt-9" is not available' } }), { status: 400 });
     const err = await p.complete("gpt-9", "hi").then(() => null, (e: Error) => e);
     expect(err?.message).toBe('openai-compat chat failed (400): Model "gpt-9" is not available');
+    expect(err).toMatchObject({ code: "model-refused" });
     responder = () => new Response("<html>bad gateway</html>", { status: 502 });
     const raw = await p.complete("m", "hi").then(() => null, (e: Error) => e);
     expect(raw?.message).toBe("openai-compat chat failed (502): <html>bad gateway</html>"); // a non-JSON body is kept as text
+    expect(raw).toMatchObject({ code: "provider-error" });
     responder = () => new Response(JSON.stringify({ error: "model 'x' not found" }), { status: 404 });
     const str = await p.complete("x", "hi").then(() => null, (e: Error) => e);
     expect(str?.message).toBe("openai-compat chat failed (404): model 'x' not found"); // a string error, as LM Studio sends
     responder = () => new Response("", { status: 500, statusText: "Internal Server Error" });
     const empty = await p.complete("m", "hi").then(() => null, (e: Error) => e);
     expect(empty?.message).toBe("openai-compat chat failed (500): Internal Server Error"); // an empty body reads as the status text
+  });
+  test("a failed chat connection carries a provider-unavailable code", async () => {
+    responder = () => { throw new Error("offline"); };
+    const p = openaiCompatProvider("openai-compat", { baseUrl: "http://openai.test/v1" });
+    await expect(p.complete("m", "hi")).rejects.toMatchObject({ code: "provider-unavailable" });
   });
 });
 
@@ -94,7 +101,11 @@ describe("local (Ollama) provider", () => {
     responder = () => new Response(JSON.stringify({ message: { content: "cut" }, done_reason: "length" }));
     await expect(p.complete("qwen3:8b", "hi")).rejects.toThrow(TruncationError);
     responder = () => new Response("nope", { status: 404 });
-    await expect(p.complete("qwen3:8b", "hi")).rejects.toThrow(/404/);
+    await expect(p.complete("qwen3:8b", "hi")).rejects.toMatchObject({ code: "model-refused" }); // a model ollama does not have
+    responder = () => new Response("boom", { status: 500 });
+    await expect(p.complete("qwen3:8b", "hi")).rejects.toMatchObject({ code: "provider-error" });
+    responder = () => { throw new Error("offline"); };
+    await expect(p.complete("qwen3:8b", "hi")).rejects.toMatchObject({ code: "provider-unavailable" });
   });
   test("availability from /api/tags with :latest tolerance and a 10 s cache; unreachable → empty", async () => {
     let n = 0;
@@ -115,6 +126,13 @@ describe("copilot provider", () => {
     const p = copilotProvider(async () => ({ code: 2, stdout: "", stderr: "not logged in" }), () => null);
     expect(await p.available("x")).toBe(false);
     await expect(p.complete("gpt", "p")).rejects.toThrow(/not logged in/);
+    await expect(p.complete("gpt", "p")).rejects.toMatchObject({ code: "provider-error" });
+    const refused = copilotProvider(async () => ({ code: 1, stdout: "", stderr: 'Model "gpt-4.1" from --model flag is not available.' }), () => "/bin/copilot");
+    await expect(refused.complete("gpt-4.1", "p")).rejects.toMatchObject({ code: "model-refused" });
+    const offline = copilotProvider(async () => ({ code: 1, stdout: "", stderr: "connect ECONNREFUSED 127.0.0.1:443" }), () => "/bin/copilot");
+    await expect(offline.complete("gpt", "p")).rejects.toMatchObject({ code: "provider-unavailable" });
+    const missing = copilotProvider(async () => { throw new Error("Executable not found"); }, () => "/bin/copilot");
+    await expect(missing.complete("gpt", "p")).rejects.toMatchObject({ code: "provider-unavailable" });
   });
 });
 

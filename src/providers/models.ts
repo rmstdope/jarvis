@@ -5,7 +5,7 @@ import { OMLX_EMBED_MODEL, OMLX_URL, PROBE_TIMEOUT_MS } from "../core/constants.
 import { COPILOT_CLI_DEFAULT } from "./copilot.ts";
 import { OPENAI_DEFAULTS } from "./openaiCompat.ts";
 import { ollamaModels } from "./local.ts";
-import { REASONING_EFFORTS, TASK_KINDS, type Quality, type ReasoningEffort, type TaskKind } from "./types.ts";
+import { fixSentence, REASONING_EFFORTS, TASK_KINDS, type Fix, type Quality, type ReasoningEffort, type TaskKind } from "./types.ts";
 
 export type ProviderName = "local" | "copilot" | "openai-compat";
 export const PROVIDER_NAMES: ProviderName[] = ["local", "copilot", "openai-compat"];
@@ -59,7 +59,12 @@ export function namedModelsFileMissing(): boolean {
 
 /** The exact fix for a JARVIS_MODELS naming a missing file: write that file, or stop naming it. */
 export function missingModelsFileFix(): string {
-  return `jarvis config preset <name>   or   jarvis config redetect --write   or   unset JARVIS_MODELS to use ${defaultModelsPath()}`;
+  return fixSentence(missingModelsFileFixParts());
+}
+
+/** {@link missingModelsFileFix} split around the first command it offers. */
+function missingModelsFileFixParts(): Fix {
+  return { before: "", command: "jarvis config preset <name>", after: `   or   jarvis config redetect --write   or   unset JARVIS_MODELS to use ${defaultModelsPath()}` };
 }
 
 /** Identity of the models.toml on disk (path, mtime, size), or "absent": changes when the file is edited, created or removed (an edit that keeps the size within one coarse mtime tick is missed). */
@@ -236,14 +241,17 @@ export class ModelsConfigError extends Error {
   readonly path: string;
   /** The file and the cause, without the CLI fix line: what a browser user is shown. */
   readonly summary: string;
+  /** The fix line the message ends with, split around its command. */
+  readonly fix: Fix;
   /** `fix` replaces the default doctor pointer when the cause has an exact fix of its own. */
-  constructor(path: string, reason: string, fix = "run jarvis doctor, which names the broken entry and how to fix it") {
+  constructor(path: string, reason: string, fix: Fix = { before: "run ", command: "jarvis doctor", after: ", which names the broken entry and how to fix it" }) {
     const summary = `${path} could not be loaded: ${reason}`;
-    super(`${summary}\nfix: ${fix}`);
+    super(`${summary}\nfix: ${fixSentence(fix)}`);
     this.name = "ModelsConfigError";
     this.path = path;
     this.reason = reason;
     this.summary = summary;
+    this.fix = fix;
   }
 }
 
@@ -253,7 +261,7 @@ export class ModelsConfigError extends Error {
  */
 export async function loadModelsConfig(detect: DetectOpts = {}): Promise<ModelsConfig> {
   const p = modelsPath();
-  if (namedModelsFileMissing()) throw new ModelsConfigError(p, "JARVIS_MODELS names it, and it does not exist", missingModelsFileFix());
+  if (namedModelsFileMissing()) throw new ModelsConfigError(p, "JARVIS_MODELS names it, and it does not exist", missingModelsFileFixParts());
   if (existsSync(p)) {
     let parsed: ReturnType<typeof parseModelsToml>;
     try {
