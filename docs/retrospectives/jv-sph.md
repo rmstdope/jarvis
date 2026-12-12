@@ -14,3 +14,20 @@ A step in `agree-experience`: before an acceptance says a surface keeps what it 
 
 ## Seen before
 No.
+
+# jv-sph: the new contract test passed locally and was red in CI
+
+## What happened
+Pull request #148 was green locally and red on all three platforms. CI tests the merge with `main`, where #147 had added `unloadable` to the suggest response and the web's mirror, and the contract test's seed never produced it. Locally, `/api/me` also sent a `name` only because the developer's `~/.jarvis` config had an author, which CI does not have. `ship` returned the bead.
+
+## Why
+The test read the developer's config, and the branch was gated without `main`'s newest commits.
+
+## Cost
+One return from shipping and a second gate and review.
+
+## Prevent by
+A test that calls `handle()` for real sets `JARVIS_HOME` to its scratch directory, as `tests/contract.test.ts` now does. A step in `produce-bead`, *Building*: merge `origin/main` before the gate that precedes `ship`.
+
+## Seen before
+No. In the same CI run, `tests/webinitiative.test.ts` "a failed tick leaves no stray timer" also failed on macOS only; it times 60 ms and 50 ms windows with real timers and passed on the same code locally.
