@@ -118,6 +118,8 @@ export function createChat(opts: { navigate: (hash: string) => void; onChange?: 
   let pending: Pending[] = [];
   let name: string | undefined;
   let available: boolean | null = null;
+  /** What the service says about the item the chat is on (a meeting the model may not read), and which item. */
+  let held: { id: string; note: string } | null = null;
   let answering = false, stoppedByUser = false;
   /** Ids of the initiatives that exist, or null while unknown (a mention of another id is drawn as plain words). */
   let knownInitiatives: Set<string> | null = null;
@@ -410,6 +412,8 @@ export function createChat(opts: { navigate: (hash: string) => void; onChange?: 
     const focused = document.activeElement as HTMLElement | null;
     const refocus = focused && col.contains(focused) && focused.classList.contains("jv-copy") ? focused : null;
     col.replaceChildren();
+    // The note speaks of the model in use, so it waits for an agent there is.
+    if (conv.scope.type === "item" && held?.id === conv.scope.ids[0] && available !== false) col.append(h("div", { class: "jv-notice jv-held" }, held.note));
     if (conv.messages.length === 0) drawFirstScreen();
     else col.append(...conv.messages.map(drawMessage));
     if (refocus?.isConnected) refocus.focus({ preventScroll: true });
@@ -560,7 +564,17 @@ export function createChat(opts: { navigate: (hash: string) => void; onChange?: 
     input.focus();
   }
 
+  async function loadHeld(): Promise<void> {
+    const id = conv.scope.type === "item" ? conv.scope.ids[0] : undefined;
+    if (!id) return;
+    const note = await api.chatNote(id).then((r) => r.note, () => null);
+    if (conv.scope.type !== "item" || conv.scope.ids[0] !== id) return; // another chat by now
+    held = note ? { id, note } : null;
+    render();
+  }
+
   async function refresh(): Promise<void> {
+    void loadHeld();
     const [me, st] = await Promise.all([api.me().catch(() => ({} as { name?: string })), api.chatStatus().catch(() => ({ available: false }))]);
     name = me.name; available = st.available;
     render(); loadKnown();

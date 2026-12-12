@@ -6,7 +6,7 @@ import { COPILOT_CLI_DEFAULT } from "../providers/copilot.ts";
 import { ActionFilter, resolveRefs, type ParsedAction } from "./action-blocks.ts";
 import { TOOLS, isTranscriptFile, runTool } from "./actions.ts";
 import { ChangeLog, type Change } from "./changes.ts";
-import { configuredChatModel, loadTeamConfig } from "../core/config.ts";
+import { configuredChatModel, loadConfig } from "../core/config.ts";
 import { ftsQuery, keywordSearchRaw } from "../core/search.ts";
 import { openDb } from "../core/db.ts";
 import { readDocFile } from "../core/docs.ts";
@@ -15,6 +15,7 @@ import { requireInitiative } from "../core/initiativeRef.ts";
 import { formatInitiativeShow, PLAIN } from "../core/initiativeView.ts";
 import { readBriefing } from "../briefings/store.ts";
 import { readPresentation } from "../core/presentations.ts";
+import { maySendDocumentBodyToModel } from "../core/privacy.ts";
 import { OpenFilter } from "./open.ts";
 import { distinguish } from "./choice.ts";
 import { ReferenceState } from "./reference.ts";
@@ -24,6 +25,12 @@ export const CHAT_SNIPPET_CHARS = 8_000;
 export const CHAT_RESULTS = 6;
 export const CHAT_MAX_TERMS = 8;
 export const CHAT_IDLE_MS = 60 * 60_000;
+/** The chat agent is the Copilot CLI, which never runs on this computer. */
+const CHAT_MODEL_POLICY = { local: false };
+/** Shown above a chat opened on a meeting whose transcript the agent may not read (jv-slx). */
+export const MEETING_NOTE = "Your team doesn't allow sending meeting transcripts to the model I'm using, so I can only see this meeting's title.";
+/** What the agent is told instead of that meeting's transcript, so it says why rather than calling the meeting empty. */
+const heldMeetingRule = (title: string): string => `(You may not read this meeting's transcript, so you have only its title. When asked about the meeting, say you can't read the transcript and why, in your own words, for example: "I can't read this meeting's transcript: your team keeps transcripts off the model I'm using. I can only see its title, "${title}"." Never say the meeting is empty or guess what was said.)`;
 
 export type ChatScope = { type: "jarvis" | "item" | "briefing" | "initiative"; ids: string[] };
 export type ChatEvent =
@@ -233,16 +240,20 @@ export class ChatService {
     const p = readPresentation(this.dataDir, id);
     return p ? { title: p.frontmatter.title, body: p.body, source: "presentation" } : null;
   }
+  /** The note for a chat about item `id`: set only for a meeting the team keeps off the agent's model. */
+  heldNote(id: string): string | null {
+    const d = readDocFile(this.dataDir, id);
+    return d && !maySendDocumentBodyToModel(this.dataDir, CHAT_MODEL_POLICY, d.frontmatter.source) ? MEETING_NOTE : null;
+  }
   /** The prompt of a turn: tool rules on the first turn, the question, and a line per attached file. */
   buildPrompt(s: ChatSession, message: string, files: ChatFile[] = []): { prompt: string; sources: ChatSession["sources"] } {
     const r = this.buildQuestion(s, message);
-    const readable = loadTeamConfig(this.dataDir).privacy.transcriptsToCloud;
     const lines = files.map((f) => {
       const ext = extname(f.name).toLowerCase();
       const size = `${f.bytes.length} bytes`;
       if (ext === ".pdf") return `- ${f.name} (PDF, ${size})`;
       const text = new TextDecoder().decode(f.bytes).slice(0, CHAT_GROUNDED_BODY_CHARS);
-      if (!readable && (isTranscriptFile(f.name) || looksLikeTranscript(text))) return `- ${f.name} (meeting transcript, ${size}). You may not read it. If asked to capture it, write a jarvis_capture_file action with meeting true, then tell the user exactly: "${TRANSCRIPT_NOTICE}"`;
+      if ((isTranscriptFile(f.name) || looksLikeTranscript(text)) && !maySendDocumentBodyToModel(this.dataDir, CHAT_MODEL_POLICY, "meeting")) return `- ${f.name} (meeting transcript, ${size}). You may not read it. If asked to capture it, write a jarvis_capture_file action with meeting true, then tell the user exactly: "${TRANSCRIPT_NOTICE}"`;
       return `- ${f.name} (${size}):\n${text}`;
     });
     const attach = lines.length ? `\n\nAttached files (capture one only if asked; pass its name as attachment):\n${lines.join("\n")}` : "";
@@ -260,10 +271,9 @@ export class ChatService {
         const db = openDb(this.dataDir);
         try {
           const hits = keywordSearchRaw(db, terms.map((t) => ftsQuery(t)).join(" OR "), CHAT_RESULTS * 2);
-          const allowed = loadTeamConfig(this.dataDir).privacy.transcriptsToCloud;
           for (const h of hits.slice(0, CHAT_RESULTS)) {
             // a transcript the team keeps off cloud models never reaches the prompt; the meeting's id and title do, so it can be linked
-            const text = allowed || h.source !== "meeting" ? `${h.snippet.replace(/[[\]]/g, "")}\n` : "";
+            const text = maySendDocumentBodyToModel(this.dataDir, CHAT_MODEL_POLICY, h.source) ? `${h.snippet.replace(/[[\]]/g, "")}\n` : "";
             const part = `[${h.docId}] ${h.title} (${h.source})\n${text}\n`;
             if (ctx.length + part.length > CHAT_SNIPPET_CHARS) break;
             ctx += part;
@@ -280,10 +290,12 @@ export class ChatService {
       const id = s.scope.ids[0];
       let title = "";
       let body = "";
+      let source: string = s.scope.type;
       if (s.scope.type === "item") {
         const d = this.readItem(id)!;
         title = d.title;
         body = d.body;
+        source = d.source;
       } else if (s.scope.type === "initiative") {
         const d = readInitiative(this.dataDir, id, { all: true });
         title = d.initiative.title;
@@ -293,7 +305,8 @@ export class ChatService {
         title = b.title;
         body = b.body;
       }
-      return { prompt: `You are discussing one ${s.scope.type} from a team knowledge base. ${scopeRule(s.scope.type, id)}\n\n[${id}] ${title}\n\n${body.slice(0, CHAT_GROUNDED_BODY_CHARS)}\n\n---\nUser: ${message}`, sources: s.sources };
+      const readableBody = maySendDocumentBodyToModel(this.dataDir, CHAT_MODEL_POLICY, source) ? body.slice(0, CHAT_GROUNDED_BODY_CHARS) : heldMeetingRule(title);
+      return { prompt: `You are discussing one ${s.scope.type} from a team knowledge base. ${scopeRule(s.scope.type, id)}\n\n[${id}] ${title}\n\n${readableBody}\n\n---\nUser: ${message}`, sources: s.sources };
     }
     return { prompt: message, sources: [] };
   }

@@ -4,6 +4,7 @@ import { resolveAuthor } from "./config.ts";
 import { openDb } from "./db.ts";
 import { refinePrompt, type RefineCandidate } from "./prompts.ts";
 import { appendSidecar, sidecarKeys } from "./sidecar.ts";
+import { maySendDocumentBodyToModel } from "./privacy.ts";
 import { nowIso } from "./util.ts";
 import type { Router } from "../providers/router.ts";
 import { parseJsonObject, providerErrorCode, type ProviderErrorCode } from "../providers/types.ts";
@@ -19,30 +20,43 @@ export interface RefineResult {
   hallucinated: number;
   model: string | null;
   skipped?: string;
+  /** Meetings the team keeps off this model; their pairs are in no other number. */
+  heldBack: number;
 }
 const KEEP_RELATIONS: Relation[] = ["same_topic", "supplements", "references"];
 
 export async function refine(dataDir: string, router: Router | null, opts: { limit?: number; dryRun?: boolean; db?: Database; author?: string } = {}): Promise<RefineResult> {
   const db = opts.db ?? openDb(dataDir);
-  const res: RefineResult = { candidates: 0, kept: 0, dropped: 0, malformedBatches: 0, hallucinated: 0, model: null };
+  const res: RefineResult = { candidates: 0, kept: 0, dropped: 0, malformedBatches: 0, hallucinated: 0, model: null, heldBack: 0 };
   try {
     const keys = sidecarKeys(dataDir);
     const rows = db
       .query(
-        `SELECT e.src, e.dst, e.weight, s.title AS st, s.summary AS ss, substr(s.body,1,?1) AS sb, d.title AS dt, d.summary AS ds, substr(d.body,1,?1) AS db
+        `SELECT e.src, e.dst, e.weight, s.title AS st, s.summary AS ss, s.source AS ssource, substr(s.body,1,?1) AS sb, d.title AS dt, d.summary AS ds, d.source AS dsource, substr(d.body,1,?1) AS db
          FROM edges e JOIN documents s ON s.id = e.src JOIN documents d ON d.id = e.dst WHERE e.created_by = 'embedding' ORDER BY e.src, e.dst`,
       )
-      .all(REFINE_BLURB_CHARS) as { src: string; dst: string; weight: number; st: string; ss: string | null; sb: string; dt: string; ds: string | null; db: string }[];
+      .all(REFINE_BLURB_CHARS) as { src: string; dst: string; weight: number; st: string; ss: string | null; ssource: string; sb: string; dt: string; ds: string | null; dsource: string; db: string }[];
     let pending = rows.filter((r) => !keys.has(`${r.src}\t${r.dst}`));
-    if (opts.limit !== undefined) pending = pending.slice(0, opts.limit);
-    res.candidates = pending.length;
     if (pending.length === 0) return res;
     const model = router?.resolve({ kind: "edge-judge", minQuality: "standard" }) ?? null;
     if (!model) {
+      res.candidates = pending.length;
       res.skipped = "no edge-judge model; candidates stay related";
       return res;
     }
     res.model = model.id;
+    const held = new Set<string>();
+    pending = pending.filter((r) => {
+      const src = maySendDocumentBodyToModel(dataDir, model, r.ssource);
+      const dst = maySendDocumentBodyToModel(dataDir, model, r.dsource);
+      if (!src) held.add(r.src);
+      if (!dst) held.add(r.dst);
+      return src && dst;
+    });
+    res.heldBack = held.size;
+    if (opts.limit !== undefined) pending = pending.slice(0, opts.limit);
+    res.candidates = pending.length;
+    if (pending.length === 0) return res;
     if (opts.dryRun) return res;
     const author = resolveAuthor(opts.author);
     const delEmb = db.query("DELETE FROM edges WHERE src = ? AND dst = ? AND created_by = 'embedding'");

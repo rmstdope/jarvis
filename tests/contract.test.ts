@@ -138,6 +138,8 @@ beforeAll(async () => {
   await check("web", "item", [[ids.page], [ids.open]]);
   await check("web", "editItem", [[ids.note, { title: "Weekly sync", body: "weekly sync one, edited" }]], { omits: ["title"] });
   await check("web", "chatStatus", [[]]);
+  const meeting = await ingest(t.dir, { source: "meeting", title: "Standup", body: "said", author: "ana" });
+  await check("web", "chatNote", [[meeting.id], [ids.note]]);
   await check("web", "chatPaths", [[""]]);
   await check("web", "chatChanges", [["c1"]]);
   await check("web", "tasks", [[]], { omits: ["tasks.created_at", "tasks.author", "tasks.links"] });

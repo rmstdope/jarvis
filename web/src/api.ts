@@ -17,7 +17,7 @@ export type SyncNoteKind = "models-config" | "push" | "pull" | "duplicate" | "em
 export interface SyncNote { kind: SyncNoteKind; message: string; fix?: SyncFix; step?: string; }
 /** A sentence that fixes something, split around its command so the shell can show the command as code. */
 export interface SyncFix { before: string; command: string; after: string }
-export interface SyncResult { remote: boolean; committed: number; committedEnriched: number; pulled: boolean; pushed: boolean; conflicted: string[]; reindexed?: { docsIndexed: number; chunksEmbedded: number }; collisions: { source_url: string; ids: string[] }[]; notes: SyncNote[]; failures: SyncStepFailure[]; }
+export interface SyncResult { remote: boolean; committed: number; committedEnriched: number; pulled: boolean; pushed: boolean; conflicted: string[]; reindexed?: { docsIndexed: number; chunksEmbedded: number }; collisions: { source_url: string; ids: string[] }[]; notes: SyncNote[]; failures: SyncStepFailure[]; /** Meetings each model step held back. */ heldBack?: Record<string, number>; }
 /** A model step a sync ran that failed for `failed` units (items for enrich, batches for refine). */
 export interface SyncStepFailure { step: string; failed: number; reason: string; doctor: boolean; }
 export interface PresentationSummary { id: string; slug: string; title: string; author: string; created_at: string; updated_at?: string; indexed: boolean; slidecraft: { status: "ready" | "not-running" | "no-vault" | "no-include"; launchUrl?: string }; }
@@ -65,6 +65,7 @@ export const api = {
   /** The entries of one folder for the chat box's @ completion ("" is the team content; rejects with 404 when it can't be opened). */
   chatPaths: (dir: string) => req<{ entries: { name: string; dir: boolean }[] }>("GET", `/api/chat/paths${qs({ dir })}`),
   chatStatus: () => req<{ available: boolean }>("GET", "/api/chat/status"),
+  chatNote: (id: string) => req<{ note: string | null }>("GET", `/api/chat/note${qs({ id })}`),
   chatChanges: (cid: string) => req<{ changes: WebChange[] }>("GET", `/api/chat/conversations/${encodeURIComponent(cid)}/changes`),
   undoChange: (cid: string, id: string) => req<{ change: WebChange; changes?: WebChange[] }>("POST", `/api/chat/conversations/${encodeURIComponent(cid)}/changes/${encodeURIComponent(id)}/undo`, {}),
   undoAll: (cid: string, turn?: string) => req<{ changes: WebChange[]; error?: string }>("POST", `/api/chat/conversations/${encodeURIComponent(cid)}/changes/undo-all`, { turn }),

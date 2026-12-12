@@ -75,6 +75,11 @@ A machine does as much as its hardware and configuration allow:
 | Tier 1 | a chat model via the router (local, Copilot, OpenAI-compatible) | summaries, tags, entity mentions, LLM-judged edges, transcript cleanup, synthesis, meeting summaries, chat |
 | Consumer (published mode, partial) | a published snapshot | capture and keyword search only; never runs models |
 
+A meeting's transcript reaches a model only when that model runs on this computer, or the team sets
+`[privacy] transcripts_to_cloud` (`src/core/privacy.ts`). Where a model runs is judged by its address
+(`runsOnThisComputer` in `src/providers/router.ts`): Ollama or an OpenAI-compatible server on a loopback
+address is local; Copilot, the chat agent, an Ollama `cloud` model and any other address are not.
+
 ## 2. Tech stack walkthrough
 
 ### 2.1 Runtime and language

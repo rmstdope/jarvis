@@ -3,6 +3,7 @@ import { CLEANUP_GLOSSARY_LINES, CLEANUP_MIN_OUTPUT_RATIO, CLEANUP_PIECE_CHARS, 
 import { openDb } from "./db.ts";
 import { readDocFile, rebuildChunks, upsertDocRow, writeDocFile } from "./docs.ts";
 import { loadGlossary, type Glossary } from "./glossary.ts";
+import { maySendDocumentBodyToModel } from "./privacy.ts";
 import { cleanupPrompt } from "./prompts.ts";
 import { escapeRegExp } from "./util.ts";
 import type { Router } from "../providers/router.ts";
@@ -13,6 +14,8 @@ export interface CleanupResult {
   skipped: number;
   failed: number;
   model: string | null;
+  /** Meetings the team keeps off this model: fixed deterministically, listed, and counted in no other number. */
+  heldBack: number;
   details: { id: string; fixes: string[]; llm: boolean; reason?: string }[];
 }
 
@@ -71,7 +74,7 @@ export interface CleanupOpts {
 
 export async function cleanup(dataDir: string, router: Router | null, opts: CleanupOpts = {}): Promise<CleanupResult> {
   const db = opts.db ?? openDb(dataDir);
-  const res: CleanupResult = { cleaned: 0, skipped: 0, failed: 0, model: null, details: [] };
+  const res: CleanupResult = { cleaned: 0, skipped: 0, failed: 0, model: null, heldBack: 0, details: [] };
   try {
     const g = loadGlossary(dataDir);
     if (g.entries.length === 0) return res; // no glossary → skipped, nothing stamped
@@ -94,7 +97,9 @@ export async function cleanup(dataDir: string, router: Router | null, opts: Clea
         const det = deterministicCleanup(doc.body, g);
         let text = det.text;
         let usedLlm = false;
-        if (model) {
+        const held = !!model && !maySendDocumentBodyToModel(dataDir, model, doc.frontmatter.source);
+        if (held) res.heldBack++;
+        if (model && !held) {
           const lines = glossarySubset(g, text);
           const pieces = packPieces(text);
           const out: string[] = [];
@@ -112,15 +117,19 @@ export async function cleanup(dataDir: string, router: Router | null, opts: Clea
         }
         if (opts.dryRun) {
           res.details.push({ id, fixes: det.fixes, llm: usedLlm, reason: "dry-run" });
-          res.skipped++;
+          if (!held) res.skipped++;
           continue;
         }
+        const changed = text !== doc.body;
         doc.body = text;
-        doc.frontmatter.metadata = { ...(doc.frontmatter.metadata ?? {}), cleanup_version: CLEANUP_TARGET_VERSION, cleanup: { version: CLEANUP_TARGET_VERSION, deterministic_fixes: det.fixes, llm_model: model?.id ?? null } };
-        const { hash } = writeDocFile(dataDir, doc);
-        upsertDocRow(db, doc, { fileHash: hash });
-        rebuildChunks(db, id, doc.body);
-        res.cleaned++;
+        // A held meeting is not stamped, so a later run with a model that may read it cleans it.
+        if (!held) doc.frontmatter.metadata = { ...(doc.frontmatter.metadata ?? {}), cleanup_version: CLEANUP_TARGET_VERSION, cleanup: { version: CLEANUP_TARGET_VERSION, deterministic_fixes: det.fixes, llm_model: usedLlm ? model?.id ?? null : null } };
+        if (!held || changed) {
+          const { hash } = writeDocFile(dataDir, doc);
+          upsertDocRow(db, doc, { fileHash: hash });
+          rebuildChunks(db, id, doc.body);
+        }
+        if (!held) res.cleaned++;
         res.details.push({ id, fixes: det.fixes, llm: usedLlm });
       } catch (e) {
         res.failed++;

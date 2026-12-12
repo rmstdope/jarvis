@@ -7,6 +7,7 @@ import { getEmbedder } from "./embed.ts";
 import { EntityResolver, isEntityKind } from "./entities.ts";
 import type { Mention } from "./frontmatter.ts";
 import { loadGlossary } from "./glossary.ts";
+import { maySendDocumentBodyToModel } from "./privacy.ts";
 import { enrichPrompt, enrichSummaryOnlyPrompt } from "./prompts.ts";
 import type { Router } from "../providers/router.ts";
 import { parseJsonObject, providerErrorCode, TruncationError, type ProviderErrorCode, type ResolvedModel } from "../providers/types.ts";
@@ -17,6 +18,8 @@ export interface EnrichResult {
   failed: number;
   model: string | null;
   stubsCreated: number;
+  /** Meetings the team keeps off this model; counted in none of the other numbers. */
+  heldBack: number;
   details: { id: string; status: "enriched" | "skipped" | "failed" | "empty"; reason?: string; code?: ProviderErrorCode }[];
 }
 interface Extracted {
@@ -109,7 +112,7 @@ export interface EnrichOpts {
 
 export async function enrich(dataDir: string, router: Router | null, opts: EnrichOpts = {}): Promise<EnrichResult> {
   const db = opts.db ?? openDb(dataDir);
-  const result: EnrichResult = { enriched: 0, skipped: 0, failed: 0, model: null, stubsCreated: 0, details: [] };
+  const result: EnrichResult = { enriched: 0, skipped: 0, failed: 0, model: null, stubsCreated: 0, heldBack: 0, details: [] };
   try {
     let sql = "SELECT id FROM documents WHERE source NOT IN ('briefing','presentation') AND (summary IS NULL OR summary = '' OR proc_version < ?)";
     const params: (string | number)[] = [ENRICH_TARGET_VERSION];
@@ -118,13 +121,19 @@ export async function enrich(dataDir: string, router: Router | null, opts: Enric
       params.push(opts.onlyAuthor);
     }
     sql += " ORDER BY id";
-    if (opts.limit !== undefined) {
-      sql += " LIMIT ?";
-      params.push(opts.limit);
-    }
-    const pending = (db.query(sql).all(...params) as { id: string }[]).map((r) => r.id);
-    if (pending.length === 0) return result;
+    const all = (db.query(sql).all(...params) as { id: string }[]).map((r) => r.id);
+    const limit = opts.limit ?? Infinity;
+    if (all.length === 0 || limit <= 0) return result;
     const model = router?.resolve({ kind: "summary", minQuality: "standard" }) ?? null;
+    // Held meetings leave the list before the limit, or they would fill it on every run.
+    const readable = !model
+      ? all
+      : all.filter((id) => {
+          const doc = readDocFile(dataDir, id);
+          return !doc || maySendDocumentBodyToModel(dataDir, model, doc.frontmatter.source);
+        });
+    result.heldBack = all.length - readable.length;
+    const pending = readable.slice(0, limit);
     if (!model) {
       result.skipped = pending.length;
       result.details = pending.map((id) => ({ id, status: "skipped" as const, reason: "no summary model (Tier 0)" }));

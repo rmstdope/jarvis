@@ -35,6 +35,8 @@ route("GET", "/api/chat/status", (_r, _u, _p, ctx) => {
   const available = deps?.available ? deps.available() : deps?.spawn ? true : Bun.which("copilot") !== null;
   return json({ available });
 });
+/** The note a chat about one item shows before anything is asked; null when there is nothing to say. */
+route("GET", "/api/chat/note", (_r, url, _p, ctx) => wrap(async () => json({ note: chatService(ctx).heldNote(url.searchParams.get("id") ?? "") })));
 route("POST", "/api/chat/sessions", (req, _u, _p, ctx) => wrap(async () => {
   const b = await body<{ scope?: ChatScope; conversationId?: string }>(req);
   if (!b.scope) return error("scope is required");

@@ -6,7 +6,7 @@ import { configHome, loadConfig } from "./config.ts";
 import { INBOX_SETTLE_MS } from "./constants.ts";
 import { cleanup } from "./cleanup.ts";
 import { ingest } from "./ingest.ts";
-import { draftMeetingSummary } from "./meetingSummary.ts";
+import { draftMeetingSummary, TranscriptHeldError } from "./meetingSummary.ts";
 import { reindex } from "./reindex.ts";
 import { AUDIO_EXT, TEXT_EXT, meetingToPayload } from "../producers/meeting.ts";
 import type { Runner, WhisperBackend } from "../producers/whisper.ts";
@@ -20,14 +20,19 @@ export interface InboxState {
   docId?: string;
   briefingId?: string;
   error?: string;
+  /** The summary was held back from a model, so later runs still owe it. */
+  summaryHeld?: boolean;
 }
 export interface FolderResult {
   slug: string;
-  status: "archived" | "skipped" | "failed" | "locked" | "unsettled" | "dry-run";
+  /** `done` is a filed folder whose summary was held back, now or on an earlier run. */
+  status: "archived" | "done" | "skipped" | "failed" | "locked" | "unsettled" | "dry-run";
   reason?: string;
   docId?: string;
   briefingId?: string;
   archivedTo?: string;
+  /** Its summary was held back this run: the folder stays in the inbox. */
+  held?: boolean;
 }
 export interface ScanOpts {
   inbox?: string;
@@ -185,13 +190,22 @@ export async function scanInbox(dataDir: string, opts: ScanOpts = {}): Promise<{
       }
       if (state.stage === "cleaned") {
         log(`${slug}: summary`);
-        const b = await draftMeetingSummary(dataDir, opts.router ?? null, state.docId!, { commit: opts.commit });
-        touched = true;
-        state = { ...state, stage: "summarized", briefingId: b.id };
-        writeState(dir, state);
+        try {
+          const b = await draftMeetingSummary(dataDir, opts.router ?? null, state.docId!, { commit: opts.commit });
+          touched = true;
+          state = { ...state, stage: "summarized", briefingId: b.id };
+          writeState(dir, state);
+        } catch (e) {
+          if (!(e instanceof TranscriptHeldError)) throw e;
+          writeState(dir, { ...state, summaryHeld: true });
+          releaseLock(dir);
+          processed--; // a folder waiting on the team's choice must not use up --limit
+          results.push({ slug, status: "done", docId: state.docId, held: true });
+          continue;
+        }
       }
       const archivedTo = archive(inbox, dir, slug);
-      results.push({ slug, status: "archived", docId: state.docId, briefingId: state.briefingId, archivedTo });
+      results.push({ slug, status: state.summaryHeld ? "done" : "archived", docId: state.docId, briefingId: state.briefingId, archivedTo });
     } catch (e) {
       const msg = (e as Error).message;
       results.push({ slug, status: "failed", reason: msg, docId: state.docId, briefingId: state.briefingId });
