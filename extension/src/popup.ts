@@ -17,21 +17,44 @@ async function main() {
 
   let item: ItemSummary | null = null;
   try { item = (await api.itemBySource(url)).item; } catch {}
+  const button = $<HTMLButtonElement>("capture");
+  let capturing: Promise<void> | null = null;
   const draw = () => {
+    button.textContent = capturing ? "Capturing…" : item ? "Capture again" : "Capture Now";
+    button.disabled = !!capturing;
     $("captured").textContent = item ? `Captured: ${item.title}` : "Not yet captured";
     $("tags").innerHTML = (item?.tags ?? []).map((t) => `<span class="chip">${esc(t)}</span>`).join("");
   };
   draw();
-  const ensure = async () => {
-    if (item) return item;
-    const r = await send<{ id?: string; error?: string }>({ type: "captureNow", tabId: tab.id, url, bypassBlocklist: true });
-    if (!r.id) throw new Error(r.error ?? "capture failed");
-    item = (await api.itemBySource(url)).item;
+  /** Captures the page as it is now; one capture at a time, so a press during another joins it. */
+  const capturePage = (): Promise<void> => {
+    if (capturing) return capturing;
+    const focused = document.activeElement === button;
+    $("msg").textContent = "";
+    capturing = (async () => {
+      const r = await send<{ id?: string; error?: string }>({ type: "captureNow", tabId: tab.id, url, bypassBlocklist: true });
+      if (!r.id) throw new Error(r.error ?? "capture failed");
+      item = (await api.itemBySource(url)).item;
+    })().finally(() => {
+      capturing = null;
+      draw();
+      // Disabling a focused button drops focus; give it back unless the person has moved on.
+      if (focused && (!document.activeElement || document.activeElement === document.body)) button.focus();
+    });
     draw();
+    return capturing;
+  };
+  const ensure = async () => {
+    if (!item) await capturePage();
     return item!;
   };
-  $("capture").onclick = () => ensure().then(draw, (e) => ($("msg").textContent = e.message));
-  $("update").onclick = async () => { const r = await send<{ status?: string; error?: string }>({ type: "forceUpdate", tabId: tab.id, url }); $("msg").textContent = r.status ?? r.error ?? ""; };
+  button.onclick = () => {
+    const again = !!item;
+    return capturePage().then(
+      () => { if (again) $("msg").textContent = "Captured again — the saved copy now matches this page."; },
+      (e: Error) => ($("msg").textContent = e.message),
+    );
+  };
   $("star").onclick = async () => { const r = await send<{ status?: string; error?: string }>({ type: "star", tabId: tab.id, url }); $("msg").textContent = r.status ? "starred" : r.error ?? ""; };
   $("saveContext").onclick = async () => {
     try {

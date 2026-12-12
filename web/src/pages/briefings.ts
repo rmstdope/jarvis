@@ -123,7 +123,7 @@ export async function viewBriefing(ctx: Ctx, id: string): Page {
   const titleRow = h("div", { class: "jv-titlerow" }, h("h1", { class: "jv-title" }, b.title), statusPill(b.status ?? "draft", tone(b.status ?? "draft")),
     toc.length ? phoneBtns.contents : null, phoneBtns.comments, h("button", { onClick: () => ctx.chat.askAbout({ type: "briefing", ids: [id] }, b.title) }, "Ask about this"));
   const wrap = h("div", { class: "jv-bwrap", onKeydown: (e: KeyboardEvent) => { if (e.key === "Escape" && open) { e.preventDefault(); close(); } } },
-    trail("Briefings", "#/briefings", b.title), titleRow, h("div", { class: "jv-meta" }, entryLine(b.kind, b.author, `updated ${fmtDate(b.updatedAt)}`)), b.subtitle ? h("div", { class: "jv-bsub muted" }, b.subtitle) : null, grid);
+    trail("Briefings", "#/briefings", b.title), titleRow, h("div", { class: "jv-meta" }, entryLine(b.kind, undefined, `updated ${fmtDate(b.updatedAt)}`)), b.subtitle ? h("div", { class: "jv-bsub muted" }, b.subtitle) : null, grid);
   drawComments(comments);
   const mqT = matchMedia(`(max-width: ${TABLET_MAX}px)`), mqP = matchMedia(`(max-width: ${PHONE_MAX}px)`);
   let seen = false;

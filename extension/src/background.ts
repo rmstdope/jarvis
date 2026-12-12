@@ -1,4 +1,4 @@
-import { Api, loadSettings, type PagePayload } from "./api.ts";
+import { Api, loadSettings, UnreachableError, type PagePayload } from "./api.ts";
 import { DEFAULT_RULES, hostBlockPattern, isBlocked, type FilterRule } from "./blocklist.ts";
 
 const dwellTimers = new Map<number, ReturnType<typeof setTimeout>>();
@@ -30,7 +30,7 @@ async function badge(tabId: number, text: string, color: string): Promise<void> 
   } catch {}
 }
 
-export async function capture(tabId: number, url: string, opts: { bypassBlocklist?: boolean; forceUpdate?: boolean; starred?: boolean } = {}): Promise<{ id: string; status: string } | { error: string }> {
+export async function capture(tabId: number, url: string, opts: { bypassBlocklist?: boolean; starred?: boolean } = {}): Promise<{ id: string; status: string } | { error: string }> {
   const s = await loadSettings();
   if (!opts.bypassBlocklist && isBlocked(url, await rules())) return { error: "blocked by the blocklist" };
   let ex: { title: string; content: string; byline?: string };
@@ -40,14 +40,14 @@ export async function capture(tabId: number, url: string, opts: { bypassBlocklis
     return { error: "page not ready (reload it and try again)" };
   }
   const dwell = dwellStart.get(tabId);
-  const payload: PagePayload = { url, title: ex.title, content: ex.content, byline: ex.byline, starred: opts.starred, forceUpdate: opts.forceUpdate, capturedAt: new Date().toISOString(), metadata: { dwell_time_seconds: dwell ? Math.round((Date.now() - dwell) / 1000) : undefined, source_author: ex.byline } };
+  const payload: PagePayload = { url, title: ex.title, content: ex.content, byline: ex.byline, starred: opts.starred, capturedAt: new Date().toISOString(), metadata: { dwell_time_seconds: dwell ? Math.round((Date.now() - dwell) / 1000) : undefined, source_author: ex.byline } };
   try {
     const r = await new Api(s.serverUrl).capture(payload);
     await badge(tabId, "✓", r.status === "captured" ? "#14a05c" : "#c2760c");
     return r;
   } catch (e) {
     await badge(tabId, "!", "#d32f3a");
-    return { error: (e as Error).message };
+    return { error: e instanceof UnreachableError ? "J.A.R.V.I.S. isn't running, or this page can't reach it." : (e as Error).message };
   }
 }
 
@@ -88,8 +88,6 @@ chrome.runtime.onMessage.addListener((msg: { type: string; [k: string]: unknown 
       }
       case "captureNow":
         return reply(tabId === undefined ? { error: "no tab" } : await capture(tabId, String(msg.url), { bypassBlocklist: !!msg.bypassBlocklist }));
-      case "forceUpdate":
-        return reply(tabId === undefined ? { error: "no tab" } : await capture(tabId, String(msg.url), { bypassBlocklist: true, forceUpdate: true }));
       case "star":
         return reply(tabId === undefined ? { error: "no tab" } : await capture(tabId, String(msg.url), { bypassBlocklist: true, starred: true }));
       case "addBlockRule": {

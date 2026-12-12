@@ -37,7 +37,7 @@ export interface Change {
   items: ChangeItem[];
   detail?: { from?: string; to?: string; relation?: string };
   /** Preview data of a drafted briefing or presentation. */
-  draft?: { kind: "briefing" | "presentation"; sections: string[]; sources: number };
+  draft?: { kind: "briefing" | "presentation"; sections: string[]; sources: number; slides?: number };
   /** Why a change failed, as a sentence fragment ("the meeting note was not found"). */
   error?: string;
   /** For a failed row: the verb after "Couldn't" ("link", "create task"). */

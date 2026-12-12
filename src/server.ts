@@ -29,24 +29,44 @@ route("GET", "/api/me", () => {
   return json(name ? { name } : {});
 });
 
+/**
+ * What `POST /api/capture` reads. Every field is optional and the types say what callers are meant to send, not
+ * what was checked: the route verifies only `title`, the body, `tags` being a list and `starred` being a boolean.
+ */
+export interface CaptureRequest {
+  source?: Source;
+  url?: string;
+  source_url?: string;
+  title?: string;
+  body?: string;
+  content?: string;
+  author?: string;
+  byline?: string;
+  source_author?: string;
+  capturedAt?: string;
+  metadata?: Record<string, unknown>;
+  tags?: string[];
+  starred?: boolean;
+}
+
 route("POST", "/api/capture", async (req, _u, _p, ctx) => {
-  const b = await body<Record<string, unknown>>(req);
-  const url = (b.source_url ?? b.url) as string | undefined;
-  const content = (b.body ?? b.content) as string | undefined;
+  const b = await body<CaptureRequest>(req);
+  const url = b.source_url ?? b.url;
+  const content = b.body ?? b.content;
   if (!b.title || typeof b.title !== "string") return error("title is required");
   if (typeof content !== "string") return error("body (or content) is required");
-  const metadata: Record<string, unknown> = { ...((b.metadata as Record<string, unknown>) ?? {}) };
+  const metadata: Record<string, unknown> = { ...(b.metadata ?? {}) };
   if (b.capturedAt) metadata.capturedAt = b.capturedAt;
   const byline = b.source_author ?? b.byline;
   if (byline) metadata.source_author = byline;
   const payload: CapturePayload = {
-    source: ((b.source as Source) ?? (url ? "web" : "paste")) as Source,
+    source: b.source ?? (url ? "web" : "paste"),
     title: b.title,
     body: content,
-    author: b.author as string | undefined,
+    author: b.author,
     source_url: url,
     metadata: Object.keys(metadata).length ? metadata : undefined,
-    tags: Array.isArray(b.tags) ? (b.tags as string[]) : undefined,
+    tags: Array.isArray(b.tags) ? b.tags : undefined,
     starred: typeof b.starred === "boolean" ? b.starred : undefined,
   };
   try {

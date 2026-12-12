@@ -1,14 +1,15 @@
 import type { WebChange } from "./changes.ts";
 /** Same-origin thin client for the local service. */
 export interface ItemSummary { initiative?: InitiativeRef; progress?: InitiativeProgress; id: string; source: string; title: string; author: string; created_at: string; updated_at: string | null; updated_by: string | null; source_url: string | null; starred: boolean; summary: string | null; tags: string[]; metadata: Record<string, unknown> | null; }
-export interface Item extends ItemSummary { body: string; proc_version: number; file_path: string | null; }
+export interface Item extends Omit<ItemSummary, "initiative" | "progress"> { body: string; proc_version: number; file_path: string | null; }
 export interface ItemEdge { otherId: string; otherTitle: string | null; relation: string; createdBy: string; weight: number | null; direction: "out" | "in"; }
 export interface SearchHit { initiative?: InitiativeRef; progress?: InitiativeProgress; docId: string; title: string; snippet: string; score: number; source: string; author?: string; createdAt?: string; }
 export interface Facet { value: string; count: number; }
 export interface Page { offset: number; limit: number; total: number; hasMore: boolean; }
 export interface BrowseResult { added: ItemSummary[]; updated: ItemSummary[]; pagination: { added: Page; updated: Page }; facets: { sources: Facet[]; authors: Facet[]; tags: Facet[] }; }
 export interface BriefingSummary { id: string; title: string; subtitle?: string; createdAt: string; updatedAt: string; kind: string; trail?: string; status?: string; tags?: string[]; author?: string; }
-export interface BriefingDetail extends BriefingSummary { frontmatter: Record<string, unknown>; tree: unknown[]; toc: { level: number; text: string; slug: string }[] | null; html?: string; }
+/** `GET /api/briefing/:id` sends neither `author` nor `tags`, unlike the list. */
+export interface BriefingDetail extends Omit<BriefingSummary, "author" | "tags"> { frontmatter: Record<string, unknown>; tree: unknown[]; toc: { level: number; text: string; slug: string }[] | null; html?: string; }
 export interface Comment { id: string; status: string; author?: string; comment: string; createdAt: string; }
 /** Stable category for a note returned by sync. */
 export type SyncNoteKind = "models-config" | "push" | "pull" | "duplicate" | "embedder" | "model-step" | "other";
