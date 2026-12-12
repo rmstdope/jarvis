@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { DOC_TYPES, docTypeOf } from "../web/src/doctypes.ts";
 import type { DocRef } from "../web/src/tabs.ts";
 
-/** Typecheck forces a new `DocRef` type into this list; the test below then fails until it has a row. */
+/** Every `DocRef` type: the typecheck refuses a new one that is missing here or in the table. */
 const EVERY_TYPE: Record<DocRef["type"], true> = { item: true, briefing: true, presentation: true, initiative: true };
 
 describe("the table of document types (jv-4dr)", () => {

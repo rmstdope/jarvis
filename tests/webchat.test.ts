@@ -639,9 +639,10 @@ describe("the agent acts: the change card (jv-oya.4)", () => {
   });
   test("an initiative's title links to its page on a done and a failed row is as before; an undone one is plain (jv-4dr)", async () => {
     const it = [{ id: "IA", title: "Payments revamp", kind: "initiative" }];
-    await answerWith([ch({ kind: "initiative.goal", items: it }), ch({ kind: "initiative.goal", items: it, undone: true })]);
+    await answerWith([ch({ kind: "initiative.goal", items: it }), ch({ kind: "initiative.goal", items: it, undone: true }), ch({ kind: "initiative.goal", items: it, ok: false, undoable: false, error: "nope" })]);
     expect(qa(".jv-crow a").map((a) => a.getAttribute("href"))).toEqual(["#/initiative/IA"]);
     expect(qa(".jv-crow")[1].querySelector("a")).toBeNull();
+    expect(qa(".jv-crow")[2].querySelector("a")).toBeNull();
   });
   test("a document card shows the icon of its type (jv-4dr)", async () => {
     await setup({ answer: () => ({ stream: async (push) => { for (const [source, docId] of [["note", "N1"], ["meeting", "M1"], ["briefing", "B1"], ["presentation", "deck"], ["initiative", "IA"]]) push({ type: "open", source, docId, title: docId }); push({ type: "done" }); } }) });
