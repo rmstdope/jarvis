@@ -238,3 +238,55 @@ describe("getRouter follows models.toml (jv-rs9)", () => {
     }
   });
 });
+
+describe("loadRouter skips an unloadable models.toml (jv-wbj)", () => {
+  const withModels = async (text: string | null, run: (path: string) => Promise<void>): Promise<void> => {
+    const { mkdtempSync, rmSync, writeFileSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const { setRouterForTests } = await import("../src/providers/index.ts");
+    const dir = mkdtempSync(join(tmpdir(), "jv-wbj-"));
+    const mp = join(dir, "models.toml");
+    const prev = process.env.JARVIS_MODELS;
+    process.env.JARVIS_MODELS = mp;
+    try {
+      if (text !== null) writeFileSync(mp, text);
+      setRouterForTests(undefined);
+      await run(mp);
+    } finally {
+      if (prev === undefined) delete process.env.JARVIS_MODELS;
+      else process.env.JARVIS_MODELS = prev;
+      setRouterForTests(null);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  test("bad TOML and an invalid entry give no router and a note naming the file and the doctor fix", async () => {
+    const { loadRouter } = await import("../src/providers/index.ts");
+    for (const text of ['[[models]\nprovider = "local"\n', '[[model]]\nprovider = "copilot"\nid = "x"\nreasoningEffort = "huge"\n']) {
+      await withModels(text, async (mp) => {
+        const { router, note } = await loadRouter();
+        expect(router).toBeNull();
+        expect(note!.path).toBe(mp);
+        expect(note!.summary).toStartWith(`${mp} could not be loaded: `);
+        expect(note!.message).toBe(`${note!.summary}; model steps skipped`);
+        expect(note!.fix.command).toBe("jarvis doctor");
+      });
+    }
+  });
+  test("a JARVIS_MODELS naming a missing file carries that cause's own fix", async () => {
+    const { loadRouter } = await import("../src/providers/index.ts");
+    await withModels(null, async () => {
+      const { note } = await loadRouter();
+      expect(note!.fix.command).toBe("jarvis config preset <name>");
+    });
+  });
+  test("a loadable file gives the router and no note", async () => {
+    const { loadRouter } = await import("../src/providers/index.ts");
+    await withModels("", async () => {
+      const { router, note } = await loadRouter();
+      expect(router).not.toBeNull();
+      expect(note).toBeNull();
+    });
+  });
+});

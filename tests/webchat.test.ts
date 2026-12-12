@@ -637,6 +637,18 @@ describe("the agent acts: the change card (jv-oya.4)", () => {
     expect((drafts[0].querySelector("a") as HTMLElement).getAttribute("href")).toBe("#/briefing/B1");
     expect((drafts[1].querySelector("a") as HTMLElement).getAttribute("href")).toBe("#/presentation/deck");
   });
+  test("an initiative's title links to its page on a done and a failed row is as before; an undone one is plain (jv-4dr)", async () => {
+    const it = [{ id: "IA", title: "Payments revamp", kind: "initiative" }];
+    await answerWith([ch({ kind: "initiative.goal", items: it }), ch({ kind: "initiative.goal", items: it, undone: true }), ch({ kind: "initiative.goal", items: it, ok: false, undoable: false, error: "nope" })]);
+    expect(qa(".jv-crow a").map((a) => a.getAttribute("href"))).toEqual(["#/initiative/IA"]);
+    expect(qa(".jv-crow")[1].querySelector("a")).toBeNull();
+    expect(qa(".jv-crow")[2].querySelector("a")).toBeNull();
+  });
+  test("a document card shows the icon of its type (jv-4dr)", async () => {
+    await setup({ answer: () => ({ stream: async (push) => { for (const [source, docId] of [["note", "N1"], ["meeting", "M1"], ["briefing", "B1"], ["presentation", "deck"], ["initiative", "IA"]]) push({ type: "open", source, docId, title: docId }); push({ type: "done" }); } }) });
+    await ask("show me");
+    expect(qa(".jv-docard-i").map((i) => i.textContent)).toEqual(["▫", "▫", "▤", "▣", "◎"]);
+  });
   test("a failed change is a red row with the reason, counted in the heading, with no Undo", async () => {
     await answerWith([ch({ kind: "task.create", items: [task("T1", "Ok")] }), ch({ kind: "link", ok: false, undoable: false, verb: "link", error: "the meeting note was not found", items: [{ id: "x", title: "Retire the channel", kind: "doc" }] })]);
     expect(card().querySelector("h4")!.textContent).toBe("I made 1 change · 1 failed");

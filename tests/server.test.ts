@@ -125,8 +125,8 @@ describe("http api", () => {
   });
 });
 
-describe("an unloadable models.toml over http (jv-jbf)", () => {
-  test("/api/ask names the file without a CLI instruction, and a fixed file works without a restart", async () => {
+describe("an unloadable models.toml over http (jv-jbf, jv-wbj)", () => {
+  test("/api/ask and suggestions carry on, naming the file without a CLI instruction, and a fixed file works without a restart", async () => {
     const { setRouterForTests } = await import("../src/providers/index.ts");
     const { join } = await import("node:path");
     const { writeFileSync } = await import("node:fs");
@@ -134,18 +134,23 @@ describe("an unloadable models.toml over http (jv-jbf)", () => {
     const saved = process.env.JARVIS_MODELS;
     process.env.JARVIS_MODELS = mp;
     try {
+      const { addInitiative } = await import("../src/core/initiatives.ts");
+      const made = await addInitiative(t.dir, { title: "Focus motor", goal: "A motor that does not hunt" });
+      const suggest = async (): Promise<Response> => call("GET", `/api/initiative/${made.id}/suggest`);
       writeFileSync(mp, '[[models]\nprovider = "local"\n');
       setRouterForTests(undefined); // the real router reads models.toml, as a running serve does
-      const broken = await call("POST", "/api/ask", { question: "anything" });
-      expect(broken.status).toBe(500);
-      const msg = (await broken.json()).error as string;
-      expect(msg).toContain(mp);
-      expect(msg).toContain("could not be loaded");
-      expect(msg).not.toContain("jarvis doctor");
-      expect(msg).not.toMatch(/\brun\b/);
+      const asked = await call("POST", "/api/ask", { question: "anything" });
+      expect(asked.status).toBe(200);
+      const answer = await asked.json();
+      expect(answer.model).toBe("none");
+      expect(answer.skipped).toStartWith(`${mp} could not be loaded: `);
+      expect(answer.skipped).not.toContain("jarvis doctor");
+      const broken = await suggest();
+      expect(broken.status).toBe(200);
+      expect(await broken.json()).toEqual({ model: false, suggestions: [], unloadable: mp });
       writeFileSync(mp, ""); // fixed: a file with no models, so no provider is probed
-      const fixed = await call("POST", "/api/ask", { question: "anything" });
-      expect(fixed.status).toBe(200);
+      expect(await (await suggest()).json()).toEqual({ model: false, suggestions: [] });
+      expect((await (await call("POST", "/api/ask", { question: "anything" })).json()).skipped ?? "").not.toContain("could not be loaded");
     } finally {
       setRouterForTests(null);
       if (saved === undefined) delete process.env.JARVIS_MODELS; else process.env.JARVIS_MODELS = saved;

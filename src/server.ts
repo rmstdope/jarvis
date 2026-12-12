@@ -12,7 +12,8 @@ import { withDb, withDbAsync } from "./core/db.ts";
 import type { Source } from "./core/constants.ts";
 import { ASK_MAX_LIMIT } from "./core/constants.ts";
 import { ask } from "./core/ask.ts";
-import { getRouter } from "./providers/index.ts";
+import { loadRouter } from "./providers/index.ts";
+import type { Router } from "./providers/router.ts";
 import { ModelsConfigError } from "./providers/models.ts";
 import "./core/passes.ts";
 import { decorateItems, initiativeOfTask } from "./core/initiativeDecor.ts";
@@ -159,8 +160,11 @@ route("POST", "/api/ask", async (req, _u, _p, ctx) => {
   const q = b.question ?? b.q;
   if (!q || typeof q !== "string") return error("question is required");
   const limit = Math.min(ASK_MAX_LIMIT, Math.max(1, Number(b.limit ?? 5) || 5));
-  const router = (ctx.router as Awaited<ReturnType<typeof getRouter>> | undefined) ?? (await getRouter());
-  return json(await ask(ctx.dataDir, router, q, { mode: b.mode, limit }));
+  const given = ctx.router as Router | null | undefined;
+  const { router, note } = given ? { router: given, note: null } : await loadRouter();
+  const r = await ask(ctx.dataDir, router, q, { mode: b.mode, limit });
+  // The file and the cause, no CLI instruction (jv-jbf).
+  return json(note ? { ...r, skipped: note.summary } : r);
 });
 
 const MIME: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon", ".json": "application/json" };

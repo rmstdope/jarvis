@@ -7,8 +7,7 @@ import { listDocFiles } from "./docs.ts";
 import { parseDoc } from "./frontmatter.ts";
 import { git, gitOk, hasIdentity, hasRemote, isWorkTree, unresolvedConflicts } from "./git.ts";
 import { reindex, type ReindexResult } from "./reindex.ts";
-import { getRouter } from "../providers/index.ts";
-import { ModelsConfigError } from "../providers/models.ts";
+import { loadRouter } from "../providers/index.ts";
 import { providerErrorCode, type Fix, type ProviderErrorCode } from "../providers/types.ts";
 
 export interface Collision {
@@ -99,25 +98,16 @@ export interface ProcessResult {
   enrichedFiles: boolean;
 }
 
-/**
- * The process-wide router, or none when models.toml cannot be loaded: every model step is optional, so a broken
- * models.toml skips them with a note naming the file and a doctor fix line instead of failing the sync.
- */
-async function loadRouter(notes: SyncNote[]): Promise<unknown> {
-  try {
-    return await getRouter();
-  } catch (e) {
-    if (!(e instanceof ModelsConfigError)) throw e;
-    notes.push({ kind: "models-config", message: `${e.summary}; model steps skipped`, fix: e.fix });
-    return undefined;
-  }
-}
-
 /** reindex → (enrich → reindex) → edges → refine → dedup scan. Also `jarvis process`. */
 export async function processContent(dataDir: string, opts: { router?: unknown; db?: Database } = {}): Promise<ProcessResult> {
   const consumer = isConsumer(dataDir);
   const notes: SyncNote[] = [];
-  const router = opts.router === undefined && !consumer ? await loadRouter(notes) : opts.router;
+  let router = opts.router;
+  if (router === undefined && !consumer) {
+    const loaded = await loadRouter();
+    router = loaded.router ?? undefined;
+    if (loaded.note) notes.push({ kind: "models-config", message: loaded.note.message, fix: loaded.note.fix });
+  }
   const db = opts.db ?? openDb(dataDir);
   const ctx: ProcessContext = { dataDir, db, consumer, router: router ?? undefined, counts: {}, notes, failures: [] };
   try {
