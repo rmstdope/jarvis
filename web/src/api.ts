@@ -10,7 +10,13 @@ export interface BrowseResult { added: ItemSummary[]; updated: ItemSummary[]; pa
 export interface BriefingSummary { id: string; title: string; subtitle?: string; createdAt: string; updatedAt: string; kind: string; trail?: string; status?: string; tags?: string[]; author?: string; }
 export interface BriefingDetail extends BriefingSummary { frontmatter: Record<string, unknown>; tree: unknown[]; toc: { level: number; text: string; slug: string }[] | null; html?: string; }
 export interface Comment { id: string; status: string; author?: string; comment: string; createdAt: string; }
-export interface SyncResult { remote: boolean; committed: number; committedEnriched: number; pulled: boolean; pushed: boolean; conflicted: string[]; reindexed?: { docsIndexed: number; chunksEmbedded: number }; collisions: { source_url: string; ids: string[] }[]; notes: string[]; failures: SyncStepFailure[]; }
+/** Stable category for a note returned by sync. */
+export type SyncNoteKind = "models-config" | "push" | "pull" | "duplicate" | "embedder" | "model-step" | "other";
+/** The API note contract mirrored from core without importing server code into the web bundle. */
+export interface SyncNote { kind: SyncNoteKind; message: string; fix?: SyncFix; step?: string; }
+/** A sentence that fixes something, split around its command so the shell can show the command as code. */
+export interface SyncFix { before: string; command: string; after: string }
+export interface SyncResult { remote: boolean; committed: number; committedEnriched: number; pulled: boolean; pushed: boolean; conflicted: string[]; reindexed?: { docsIndexed: number; chunksEmbedded: number }; collisions: { source_url: string; ids: string[] }[]; notes: SyncNote[]; failures: SyncStepFailure[]; }
 /** A model step a sync ran that failed for `failed` units (items for enrich, batches for refine). */
 export interface SyncStepFailure { step: string; failed: number; reason: string; doctor: boolean; }
 export interface PresentationSummary { id: string; slug: string; title: string; author: string; created_at: string; updated_at?: string; indexed: boolean; slidecraft: { status: "ready" | "not-running" | "no-vault" | "no-include"; launchUrl?: string }; }
