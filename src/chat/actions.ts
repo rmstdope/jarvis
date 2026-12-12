@@ -217,7 +217,7 @@ async function perform(tool: string, a: Record<string, unknown>, ctx: ActionCont
         const op = createdOp(d, [`presentations/${slug}`]);
         const slides = (mdx.match(/<Slide\b/g) ?? []).length;
         const sections = [...mdx.matchAll(/^#{1,2}\s+(.+?)\s*$/gm)].map((m) => m[1]);
-        return { kind: "draft.presentation", items: [{ id: value.slug, title: value.title, kind: "presentation" }], draft: { kind: "presentation", sections: sections.slice(0, slides || sections.length), sources: ids(a.sources).length, slides } as Change["draft"], ops: op ? [op] : [] };
+        return { kind: "draft.presentation", items: [{ id: value.slug, title: value.title, kind: "presentation" }], draft: { kind: "presentation", sections: sections.slice(0, slides || sections.length), sources: ids(a.sources).length, slides }, ops: op ? [op] : [] };
       } finally {
         rmSync(tmp, { recursive: true, force: true });
       }
