@@ -1,6 +1,7 @@
 /** Pieces every page is built from: the trail, entry cards, pills, and the loading, empty and error boxes. */
 import type { Child } from "../ui.ts";
 import { append, h } from "../ui.ts";
+import { DOC_TYPES } from "../doctypes.ts";
 import type { Chat } from "../chat.ts";
 
 /** What the router hands a page. */
@@ -66,5 +67,5 @@ export function progress(done: number, total: number, o: { small?: boolean } = {
 }
 /** The small outlined "◎ <initiative title>" link a task in an initiative carries. */
 export function initiativeLabel(i: { id: string; title: string }): HTMLElement {
-  return h("a", { class: "jv-ilabel", href: `#/initiative/${encodeURIComponent(i.id)}`, title: i.title }, `◎ ${i.title}`);
+  return h("a", { class: "jv-ilabel", href: `#/initiative/${encodeURIComponent(i.id)}`, title: i.title }, `${DOC_TYPES.initiative.icon} ${i.title}`);
 }

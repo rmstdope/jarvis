@@ -7,7 +7,7 @@ import { createShell, type Shell } from "./shell.ts";
 import { createStrip, type Strip } from "./strip.ts";
 import { createTabs, KEY_TABS_STORE, tabKey, type DocRef, type Tabs } from "./tabs.ts";
 import { renderDoc, type DocView } from "./docview.ts";
-import { kindLabel } from "./transcript.ts";
+import { DOC_TYPES, type DocType } from "./doctypes.ts";
 
 import { type Ctx, errorBox, inApp, skeleton } from "./pages/common.ts";
 import { resetBrowse, viewBrowse } from "./pages/browse.ts";
@@ -65,8 +65,7 @@ async function runSync() {
 }
 
 // ---- router ----
-const DOC_ROUTES: Record<string, DocRef["type"]> = { item: "item", briefing: "briefing", presentation: "presentation", initiative: "initiative" };
-const guessKind = (t: DocRef["type"]): string => (t === "briefing" ? "Briefing" : t === "presentation" ? "Presentation" : t === "initiative" ? "Initiative" : kindLabel("note"));
+const DOC_ROUTES = new Map((Object.keys(DOC_TYPES) as DocType[]).map((t) => [DOC_TYPES[t].route, t]));
 
 /** Make sure the tab's page exists (drawn once, kept hidden while another tab shows). */
 function ensureView(key: string): DocView {
@@ -187,7 +186,7 @@ async function drawPage(r: { name: string; id?: string }): Promise<void> {
 }
 async function render() {
   const r = parseRoute(location.hash);
-  const type = DOC_ROUTES[r.name];
+  const type = DOC_ROUTES.get(r.name);
   if (type && r.id) {
     // A document route: the click that opens a tab. The address goes back to where the person was.
     const id = r.id.split("#")[0];
@@ -196,7 +195,7 @@ async function render() {
     const had = tabs.list().find((t) => t.type === type && t.id === id);
     window.history.replaceState(null, "", lastPageHash);
     // A link inside a tab opens right after it, as in a browser; from a sidebar page or Chat no tab is shown.
-    openDoc(ref, had?.title ?? id, had?.kind ?? guessKind(type), true, tabs.shown());
+    openDoc(ref, had?.title ?? id, had?.kind ?? DOC_TYPES[type].label, true, tabs.shown());
     return;
   }
   lastPageHash = location.hash || "#/chat";

@@ -1,4 +1,5 @@
 /** Tiny imperative DOM helpers. */
+import { DOC_TYPES, docTypeOf } from "./doctypes.ts";
 export type Child = Node | string | null | undefined | false | Child[];
 export function h<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, unknown> = {}, ...children: Child[]): HTMLElementTagNameMap[K] {
   const el = document.createElement(tag);
@@ -77,11 +78,9 @@ export function entryLine(...parts: (string | null | undefined)[]): string {
 export function highlightSnippet(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/\[([^\]]+)\]/g, "<mark>$1</mark>");
 }
+/** Where a document opens, by its stored source or a change row's kind: the one place a document's address is built. */
 export function itemHref(i: { id: string; source: string }): string {
-  if (i.source === "briefing") return `#/briefing/${i.id}`;
-  if (i.source === "initiative") return `#/initiative/${i.id}`;
-  if (i.source === "presentation") return `#/presentation/${i.id}`;
-  return `#/item/${i.id}`;
+  return `#/${DOC_TYPES[docTypeOf(i.source)].route}/${encodeURIComponent(i.id)}`;
 }
 export function sinceIso(days: number): string {
   return new Date(Date.now() - days * 86400000).toISOString();
