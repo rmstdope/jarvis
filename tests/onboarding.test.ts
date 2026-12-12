@@ -210,6 +210,12 @@ describe("doctor", () => {
         ignored: ['the [[model]] with provider "local" (m) has unknown bestFor "not-a-task"'],
         models: [{ provider: "local", id: "m", quality: "standard", bestFor: ["summary"] }],
       },
+      {
+        name: "unknown reasoningEffortByTask task",
+        text: '[[model]]\nprovider = "copilot"\nid = "m"\nreasoningEffortByTask = { summary = "high", not-a-task = "low" }\n',
+        ignored: ['the [[model]] with provider "copilot" (m) has unknown reasoningEffortByTask "not-a-task"'],
+        models: [{ provider: "copilot", id: "m", quality: "standard", reasoningEffort: undefined, reasoningEffortByTask: { summary: "high" } }],
+      },
     ];
 
     for (const c of cases) {

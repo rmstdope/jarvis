@@ -107,7 +107,9 @@ export class ModelsTomlSyntaxError extends Error {
 }
 
 /**
- * Parse models.toml, returning normalized values and diagnostics for every unsupported input. Throws on malformed
+ * Parse models.toml, returning the values kept and, in `ignored`, what was dropped or replaced and why: tables,
+ * `[[model]]` entries, preference entries, an invalid quality and unknown task names. An optional field of the
+ * wrong type (and reasoning effort on a non-copilot model) is left out without a diagnostic. Throws on malformed
  * TOML or an invalid reasoning effort.
  */
 export function parseModelsToml(text: string): { preference: ProviderName[]; models: ModelEntry[]; ignored: string[] } {
@@ -177,6 +179,7 @@ export function parseModelsToml(text: string): { preference: ProviderName[]; mod
         entry.reasoningEffortByTask = {};
         for (const [k, v] of Object.entries(m.reasoningEffortByTask as Record<string, unknown>)) {
           if (TASK_KINDS.includes(k as TaskKind)) entry.reasoningEffortByTask[k as TaskKind] = asEffort(v, where);
+          else ignored.push(`the [[model]] with provider "${m.provider}" (${m.id}) has unknown reasoningEffortByTask ${JSON.stringify(k)}`);
         }
       }
     }
@@ -279,7 +282,7 @@ export async function loadModelsConfig(detect: DetectOpts = {}): Promise<ModelsC
     } catch (e) {
       throw new ModelsConfigError(p, e instanceof Error ? e.message : String(e));
     }
-    return { ...parsed, source: "file", path: p };
+    return { preference: parsed.preference, models: parsed.models, source: "file", path: p };
   }
   return { ...(await detectModels(detect)), source: "detected" };
 }
