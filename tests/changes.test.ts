@@ -90,6 +90,14 @@ describe("change log (jv-oya.4)", () => {
     expect((await log.undo(linked.id)).undone).toBe(true);
     expect(readDocFile(t.dir, zoom)).not.toBeNull();
   });
+  test("a link made later from a new item is settled with the change that created it", async () => {
+    const zoom = (await run("jarvis_capture_note", { text: "zoom drift", title: "Zoom drift" })).change.items[0].id;
+    const made = (await run("jarvis_create_task", { title: "Order spare Zoom cameras" })).change;
+    const linked = (await run("jarvis_link", { src: made.items[0].id, dst: zoom })).change;
+    await log.undo(made.id);
+    expect(log.list().find((c) => c.id === linked.id)!.undone).toBe(true);
+    expect((await log.undo(linked.id)).undone).toBe(true);
+  });
   test("a status that is neither done nor open is a failed row, not a reopen", async () => {
     const id = (await run("jarvis_create_task", { title: "S" })).change.items[0].id;
     const r = await runAny("jarvis_set_task_status", { task: id, status: "complete" });

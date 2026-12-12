@@ -54,6 +54,7 @@ export type Op =
   | { op: "task"; id: string; before: TaskBlock; after: TaskBlock }
   | { op: "initiative"; id: string; field: "title" | "goal" | "owner"; before: string; after: string }
   | { op: "edge"; src: string; dst: string; relation: Relation };
+/** A persisted row. `parentChangeId` names the row that created the item this link starts from; undoing that row settles this one. */
 interface Stored extends Change { ops: Op[]; parentChangeId?: string }
 
 /** Undo was refused because the item changed after the agent changed it. */
@@ -97,6 +98,12 @@ export function createdOp(dataDir: string, paths: string[]): Op | null {
   return { op: "created", files, docs, raw };
 }
 
+/** The earlier row that created the item a link row starts from: undoing it removes that item's links with it. */
+function parentOf(earlier: Stored[], ops: Op[]): string | undefined {
+  const sources = ops.flatMap((op) => (op.op === "edge" ? [op.src] : []));
+  return earlier.find((c) => c.ops.some((op) => op.op === "created" && op.docs.some((x) => sources.includes(x.id))))?.id;
+}
+
 /** The change log of one conversation. */
 export class ChangeLog {
   private path: string;
@@ -120,9 +127,9 @@ export class ChangeLog {
     return this.load().map(({ ops: _ops, parentChangeId: _parentChangeId, ...c }) => c);
   }
   /** Record a change (`ops` empty or `undoable: false` when it cannot be reversed). */
-  record(c: Omit<Change, "id" | "undone" | "undoable"> & { undoable?: boolean }, ops: Op[], parentChangeId?: string): Change {
+  record(c: Omit<Change, "id" | "undone" | "undoable"> & { undoable?: boolean }, ops: Op[]): Change {
     const all = this.load();
-    const s: Stored = { ...c, id: ulid(), undone: false, undoable: c.ok && c.undoable !== false && ops.length > 0, ops, parentChangeId };
+    const s: Stored = { ...c, id: ulid(), undone: false, undoable: c.ok && c.undoable !== false && ops.length > 0, ops, parentChangeId: parentOf(all, ops) };
     all.push(s);
     this.save(all);
     return this.strip(s);
