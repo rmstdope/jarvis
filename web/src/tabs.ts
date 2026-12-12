@@ -1,15 +1,16 @@
 /** The open documents as tabs beside Chat: a DOM-free model, persisted so a reload keeps them. */
+import { DOC_TYPES, docTypeOf, type DocType } from "./doctypes.ts";
 
-/** A document that can be opened: an item (any capture), a briefing or a presentation. */
-export interface DocRef { type: "item" | "briefing" | "presentation" | "initiative"; id: string; }
+/** A document that can be opened, of one of the types in `doctypes.ts`. */
+export interface DocRef { type: DocType; id: string; }
 /** One open tab. `dot` is set while an agent-opened tab has not been shown yet. */
 export interface Tab extends DocRef { key: string; title: string; kind: string; dot: boolean; }
 /** Where the tabs are kept between page loads. */
 export interface Store { get(): string | null; set(v: string): void; }
 export const KEY_TABS_STORE = "jv.tabs";
 
-/** The document a stored `source` and id name: briefings and presentations have their own pages, all else is an item. */
-export function docRefFor(source: string, id: string): DocRef { return { type: source === "briefing" ? "briefing" : source === "presentation" ? "presentation" : source === "initiative" ? "initiative" : "item", id }; }
+/** The document a stored `source` and id name. */
+export function docRefFor(source: string, id: string): DocRef { return { type: docTypeOf(source), id }; }
 
 /** The tab key of a document. */
 export function tabKey(r: DocRef): string { return `${r.type}:${r.id}`; }
@@ -35,7 +36,7 @@ export function createTabs(store: Store): Tabs {
   try {
     const v = JSON.parse(store.get() ?? "null") as { tabs?: Tab[]; shown?: string | null } | null;
     if (v && Array.isArray(v.tabs)) {
-      tabs = v.tabs.filter((t) => t && typeof t.id === "string" && ["item", "briefing", "presentation", "initiative"].includes(t.type)).map((t) => ({ type: t.type, id: t.id, key: tabKey(t), title: String(t.title ?? t.id), kind: String(t.kind ?? "Note"), dot: !!t.dot }));
+      tabs = v.tabs.filter((t) => t && typeof t.id === "string" && Object.hasOwn(DOC_TYPES, t.type)).map((t) => ({ type: t.type, id: t.id, key: tabKey(t), title: String(t.title ?? t.id), kind: String(t.kind ?? "Note"), dot: !!t.dot }));
       shown = tabs.some((t) => t.key === v.shown) ? (v.shown as string) : null;
     }
   } catch { /* start empty */ }

@@ -1,5 +1,6 @@
 /** The tab strip above the main area, its "more" list, and the phone's "▤ n" button with its list. */
 import type { Tab } from "./tabs.ts";
+import { DOC_TYPES } from "./doctypes.ts";
 import { h } from "./ui.ts";
 
 const HOVER = "Ctrl+Tab or Ctrl+Alt+→ next tab · Ctrl+Shift+Tab or Ctrl+Alt+← previous tab";
@@ -55,10 +56,10 @@ export function createStrip(opts: StripOpts): Strip {
     if (moreOpen && !el.querySelector(".jv-more")?.contains(t)) { moreOpen = false; draw(last.tabs, last.active); }
   });
 
-  const tabBtn = (key: string, title: string, kind: string, active: boolean, dot: boolean, closable: boolean): HTMLElement => {
+  const tabBtn = (key: string, title: string, icon: string | null, active: boolean, dot: boolean, closable: boolean): HTMLElement => {
     const b = h("button", { class: "jv-tab", role: "tab", "data-key": key, "aria-selected": String(active), tabindex: active || (key === "chat" && last.active === null) ? "0" : "-1", title: `${title}\n${HOVER}`, onClick: () => opts.show(key === "chat" ? null : key) },
       dot ? h("span", { class: "jv-tab-dot", title: "Opened by the agent" }) : null,
-      kind ? h("span", { class: "jv-tab-k" }, kind === "Briefing" ? "▤" : kind === "Presentation" ? "▣" : kind === "Initiative" ? "◎" : "▫") : null,
+      icon ? h("span", { class: "jv-tab-k" }, icon) : null,
       h("span", { class: "jv-tab-t" }, title));
     const x = closable ? h("span", { class: "jv-tab-x", role: "button", title: "Close tab", "aria-label": "Close tab", onClick: (e: Event) => { e.stopPropagation(); opts.close(key); } }, "✕") : null;
     if (x) b.append(x);
@@ -95,7 +96,7 @@ export function createStrip(opts: StripOpts): Strip {
 
   /** Draw Chat, the first `cap` document tabs (the active one always among them) and '⌄ n more' for the rest. */
   function fill(tabs: Tab[], active: string | null, cap: number): void {
-    el.replaceChildren(tabBtn("chat", "Chat", "", active === "chat", false, false));
+    el.replaceChildren(tabBtn("chat", "Chat", null, active === "chat", false, false));
     let visible = tabs;
     let hidden: Tab[] = [];
     if (tabs.length > cap) {
@@ -104,7 +105,7 @@ export function createStrip(opts: StripOpts): Strip {
       const sel = hidden.find((t) => t.key === active);
       if (sel) { visible = [...visible.slice(0, -1), sel]; hidden = tabs.filter((t) => !visible.includes(t)); }
     }
-    for (const t of visible) el.append(tabBtn(t.key, t.title, t.kind, active === t.key, t.dot, true));
+    for (const t of visible) el.append(tabBtn(t.key, t.title, DOC_TYPES[t.type].icon, active === t.key, t.dot, true));
     if (hidden.length) {
       const list = h("div", { class: "jv-more-list", hidden: "" }, ...hidden.map((t) => h("div", { class: "jv-more-item" },
         h("button", { class: "jv-more-t", title: t.title, onClick: () => { moreOpen = false; opts.show(t.key); } }, t.title),

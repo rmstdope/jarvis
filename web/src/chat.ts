@@ -3,9 +3,10 @@ import { api } from "./api.ts";
 import { getPref, setPref } from "./prefs.ts";
 import { createTasks } from "./tasks.ts";
 import { docRefFor, tabKey, type DocRef } from "./tabs.ts";
+import { DOC_TYPES } from "./doctypes.ts";
 import { kindLabel } from "./transcript.ts";
 import { drawCard, keptCount, type ChoiceOption, type WebChange } from "./changes.ts";
-import { h, modal, toast } from "./ui.ts";
+import { h, itemHref, modal, toast } from "./ui.ts";
 import { escapePath, findMention, headerFor, middleCut, narrow, splitPath, type DirEntry } from "./atpath.ts";
 import { addCopyStrips } from "./codecopy.ts";
 import { renderMarkdown } from "../../src/briefings/markdown.ts";
@@ -150,7 +151,7 @@ export function createChat(opts: { navigate: (hash: string) => void; onChange?: 
     const a = (e.target as Element | null)?.closest?.('.jv-answer a[href^="#/initiative/"]');
     if (!a || !opts.showDoc || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     e.preventDefault();
-    opts.showDoc({ type: "initiative", id: decodeURIComponent(a.getAttribute("href")!.slice("#/initiative/".length)) }, a.textContent ?? "", "Initiative");
+    opts.showDoc({ type: "initiative", id: decodeURIComponent(a.getAttribute("href")!.slice("#/initiative/".length)) }, a.textContent ?? "", DOC_TYPES.initiative.label);
   });
   let dragDepth = 0;
   const hasFiles = (e: Event) => [...((e as DragEvent).dataTransfer?.types ?? [])].includes("Files");
@@ -363,13 +364,13 @@ export function createChat(opts: { navigate: (hash: string) => void; onChange?: 
       if (m.status !== "streaming") for (const c of m.changes ?? []) if (c.ask) parts.push(drawPicks(m, c));
       if (m.sources?.length) parts.push(h("div", { class: "jv-chips" }, ...m.sources.map((s) => {
         const ref = docRefFor(s.source ?? "note", s.docId), title = titleOf(ref, s.title), label = s.detail ? `${title} · ${s.detail}` : title;
-        return h("a", { class: s.detail ? "jv-chip jv-chip-d" : "jv-chip", href: `#/${ref.type}/${encodeURIComponent(s.docId)}`, title: label }, label);
+        return h("a", { class: s.detail ? "jv-chip jv-chip-d" : "jv-chip", href: itemHref({ id: s.docId, source: ref.type }), title: label }, label);
       })));
     }
     for (const c of m.cards ?? []) {
       const ref: DocRef = { type: c.type, id: c.id }, title = titleOf(ref, c.title);
       parts.push(h("button", { class: `jv-docard${opts.shownKey?.() === tabKey(ref) ? " jv-on" : ""}`, onClick: () => opts.showDoc?.(ref, title, c.kind) },
-        h("span", { class: "jv-docard-i" }, c.type === "briefing" ? "▤" : c.type === "presentation" ? "▣" : "▫"),
+        h("span", { class: "jv-docard-i" }, DOC_TYPES[c.type].icon),
         h("span", { class: "jv-docard-b" }, h("span", { class: "jv-docard-t" }, title), h("span", { class: "jv-docard-s" }, `${c.kind} · opened in a tab`))));
     }
     return h("div", { class: "jv-msg jv-a" }, ...parts);
@@ -399,7 +400,7 @@ export function createChat(opts: { navigate: (hash: string) => void; onChange?: 
     attachRow.replaceChildren();
     fileRow.replaceChildren(...pending.map((p, i) => h("span", { class: `jv-file${p.problem ? " jv-bad" : ""}`, title: p.file.name }, h("span", { class: "jv-fn" }, p.problem ? `⚠ ${p.problem}` : `📄 ${p.file.name}`), p.problem ? "" : ` · ${fileSize(p.file.size)}`, h("button", { class: "jv-file-x", "aria-label": `Remove ${p.file.name}`, title: "Remove", onClick: () => removeFile(i) }, "×"))));
     fileRow.hidden = pending.length === 0;
-    if (conv.attached) attachRow.append(h("span", { class: "jv-attach", title: attachedTitle() }, h("span", { class: "jv-attach-t" }, conv.scope.type === "initiative" ? `◎ ${attachedTitle()}` : attachedTitle()), h("button", { "aria-label": "Remove", title: "Remove", onClick: detach }, "×")));
+    if (conv.attached) attachRow.append(h("span", { class: "jv-attach", title: attachedTitle() }, h("span", { class: "jv-attach-t" }, conv.scope.type === "initiative" ? `${DOC_TYPES.initiative.icon} ${attachedTitle()}` : attachedTitle()), h("button", { "aria-label": "Remove", title: "Remove", onClick: detach }, "×")));
     const action = answering
       ? h("button", { class: "jv-stop", title: "Stop", "aria-label": "Stop", onClick: () => stop() }, "■")
       : h("button", { class: "jv-send", title: "Send", "aria-label": "Send", disabled: off ? "" : null, onClick: () => void send(input.value) }, "↑");
