@@ -48,8 +48,8 @@ describe("ci planner", () => {
     const w = planFromChanges(["web/src/main.ts", "web/src/styles.css"]);
     const only = (tests: string[]) => tests.filter((x) => x !== "tests/ci-plan.test.ts"); // the planner's own test mentions fixture names literally
     expect(only(w.tests)).toEqual(["tests/web.test.ts", "tests/webapp.test.ts", "tests/webbriefing.test.ts", "tests/webdoc.test.ts", "tests/webedit.test.ts", "tests/webinitiative.test.ts", "tests/webinitiatives.test.ts", "tests/webpages.test.ts", "tests/webpresent.test.ts", "tests/webshell.test.ts", "tests/webtabsui.test.ts"]);
-    expect(only(planFromChanges(["web/src/ui.ts"]).tests)).toEqual(["tests/syncnotes.test.ts", "tests/web.test.ts", "tests/webapp.test.ts", "tests/webbriefing.test.ts", "tests/webchat.test.ts", "tests/webdoc.test.ts", "tests/webdom.test.ts", "tests/webedit.test.ts", "tests/webinitiative.test.ts", "tests/webinitiatives.test.ts", "tests/webpages.test.ts", "tests/webpresent.test.ts", "tests/webshell.test.ts", "tests/webtabsui.test.ts"]);
-    expect(only(planFromChanges(["extension/src/blocklist.ts"]).tests)).toEqual(["tests/extension.test.ts"]);
+    expect(only(planFromChanges(["web/src/ui.ts"]).tests)).toEqual(["tests/contract.test.ts", "tests/syncnotes.test.ts", "tests/web.test.ts", "tests/webapp.test.ts", "tests/webbriefing.test.ts", "tests/webchat.test.ts", "tests/webdoc.test.ts", "tests/webdom.test.ts", "tests/webedit.test.ts", "tests/webinitiative.test.ts", "tests/webinitiatives.test.ts", "tests/webpages.test.ts", "tests/webpresent.test.ts", "tests/webshell.test.ts", "tests/webtabsui.test.ts"]);
+    expect(only(planFromChanges(["extension/src/blocklist.ts"]).tests)).toEqual(["tests/contract.test.ts", "tests/extension.test.ts", "tests/popup.test.ts"]);
     expect(w.buildWeb).toBe(true);
     expect(w.typecheck).toEqual({ core: false, web: true, extension: false });
     const e = planFromChanges(["extension/static/manifest.json"]);
@@ -75,5 +75,13 @@ describe("ci planner", () => {
     expect(c.has("src/chat/acp.ts")).toBe(true);
     expect(c.has("src/core/db.ts")).toBe(true);
     expect(listTests().length).toBeGreaterThan(15);
+  });
+  test("a change to a client's mirror runs the tests that check it, however they reach it (jv-sph)", () => {
+    expect(planFromChanges(["web/src/changes.ts"]).tests).toContain("tests/contract.test.ts");
+    for (const f of ["extension/src/api.ts", "extension/src/popup.ts"]) {
+      const tests = planFromChanges([f]).tests;
+      expect(tests).toContain("tests/contract.test.ts");
+      expect(tests).toContain("tests/popup.test.ts");
+    }
   });
 });

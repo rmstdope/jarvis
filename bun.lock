@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "team-brain",
+      "name": "jarvis",
       "dependencies": {
         "@opendocsg/pdf2md": "0.3.2",
         "markdown-it": "^15.0.3",

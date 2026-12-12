@@ -93,7 +93,8 @@ export async function main(argv: string[]): Promise<number> {
 import { join as _join } from "node:path";
 import { existsSync as _exists } from "node:fs";
 import { resolvePort } from "./core/config.ts";
-import { dedupScan, processContent, sync, type StepFailure } from "./core/sync.ts";
+import { dedupScan, processContent, sync, type StepFailure, type SyncNote } from "./core/sync.ts";
+import { fixSentence } from "./providers/types.ts";
 import { startServer } from "./server.ts";
 
 register("serve", "serve [--port]", async ({ dataDir, flags }) => {
@@ -117,9 +118,20 @@ register("sync", "sync [--no-push]", async ({ dataDir, flags }) => {
   if (r.reindexed) console.log(`indexed ${r.reindexed.docsIndexed} doc(s), embedded ${r.reindexed.chunksEmbedded} chunk(s)`);
   for (const [k, v] of Object.entries(r.counts)) console.log(`${k}: ${JSON.stringify(v)}`);
   for (const c of r.collisions) console.log(`⚠ collision ${c.source_url}: ${c.ids.join(", ")}`);
-  for (const n of r.notes) console.log(`note: ${n}`);
+  for (const n of r.notes) if (n.kind !== "model-step") printSyncNote(n);
   printFailures(r.failures);
 });
+
+/** A models-config note carries its fix on a second line; every other message already says what to run. */
+function printSyncNote(note: SyncNote): void {
+  console.log(`note: ${note.message}`);
+  if (note.kind === "models-config" && note.fix) console.log(`fix: ${fixSentence(note.fix)}`);
+}
+
+/** The last lines of a command that skipped its model step because models.toml cannot be loaded. */
+function printModelsNote(note: ModelsNote | null): void {
+  if (note) printSyncNote({ kind: "models-config", ...note });
+}
 
 /** One ⚠ line per failed model step, pointing at doctor only when it has the fix. */
 function printFailures(failures: StepFailure[]): void {
@@ -131,7 +143,7 @@ const processCmd: Parameters<typeof register>[2] = async ({ dataDir }) => {
   console.log(`indexed ${r.reindexed.docsIndexed} doc(s), embedded ${r.reindexed.chunksEmbedded + (r.reindexedAgain?.chunksEmbedded ?? 0)} chunk(s)`);
   for (const [k, v] of Object.entries(r.counts)) console.log(`${k}: ${JSON.stringify(v)}`);
   for (const c of r.collisions) console.log(`⚠ collision ${c.source_url}: ${c.ids.join(", ")}`);
-  for (const n of r.notes) console.log(`note: ${n}`);
+  for (const n of r.notes) printSyncNote(n);
   printFailures(r.failures);
 };
 register("process", "process | pipeline  (local passes without git)", processCmd);
@@ -171,7 +183,7 @@ register("meeting", "meeting <file> [--title --lang --author]", async ({ dataDir
 
 // ---- router, enrich, edges, refine, cleanup, entities, ask, models ----
 import "./core/passes.ts";
-import { getRouter } from "./providers/index.ts";
+import { getRouter, loadRouter, type ModelsNote } from "./providers/index.ts";
 import { unresolvedKinds } from "./providers/router.ts";
 import { detectModels, serializeModelsToml, writeModelsConfig } from "./providers/models.ts";
 import { enrich } from "./core/enrich.ts";
@@ -182,24 +194,30 @@ import { dedupEntities } from "./core/entities.ts";
 import { ask } from "./core/ask.ts";
 
 register("enrich", "enrich [--limit --dry-run]", async ({ dataDir, flags }) => {
-  const r = await enrich(dataDir(), await getRouter(), { limit: flagInt(flags, "limit"), dryRun: flagBool(flags, "dry-run") });
+  const { router, note } = await loadRouter();
+  const r = await enrich(dataDir(), router, { limit: flagInt(flags, "limit"), dryRun: flagBool(flags, "dry-run") });
   console.log(`enriched ${r.enriched}, skipped ${r.skipped}, failed ${r.failed}, stubs ${r.stubsCreated}${r.model ? ` (model ${r.model})` : ""}`);
   for (const d of r.details) if (d.status !== "enriched") console.log(`  ${d.id} ${d.status}${d.reason ? `: ${d.reason}` : ""}`);
+  printModelsNote(note);
 });
 register("edges", "edges  (derive backlink/auto/entity/embedding edges)", async ({ dataDir }) => {
   const r = computeEdges(dataDir());
   console.log(`edged ${r.docs} doc(s): backlink ${r.backlink}, auto ${r.auto}, entity ${r.entity}, embedding ${r.embedding}`);
 });
 register("refine", "refine [--limit --dry-run]", async ({ dataDir, flags }) => {
-  const r = await refine(dataDir(), await getRouter(), { limit: flagInt(flags, "limit"), dryRun: flagBool(flags, "dry-run") });
+  const { router, note } = await loadRouter();
+  const r = await refine(dataDir(), router, { limit: flagInt(flags, "limit"), dryRun: flagBool(flags, "dry-run") });
   if (r.skipped) console.log(`${r.candidates} candidate(s); ${r.skipped}`);
   else console.log(`${r.candidates} candidate(s): kept ${r.kept}, dropped ${r.dropped}, malformed batches ${r.malformedBatches}, hallucinated ${r.hallucinated}${r.model ? ` (model ${r.model})` : ""}`);
+  printModelsNote(note);
 });
 register("cleanup", "cleanup [--limit --llm --doc id,id --dry-run]", async ({ dataDir, flags }) => {
   const doc = flagStr(flags, "doc");
-  const r = await cleanup(dataDir(), await getRouter(), { limit: flagInt(flags, "limit"), llm: flagBool(flags, "llm"), dryRun: flagBool(flags, "dry-run"), docIds: doc ? doc.split(",").map((s) => s.trim()).filter(Boolean) : undefined });
+  const { router, note } = await loadRouter();
+  const r = await cleanup(dataDir(), router, { limit: flagInt(flags, "limit"), llm: flagBool(flags, "llm"), dryRun: flagBool(flags, "dry-run"), docIds: doc ? doc.split(",").map((s) => s.trim()).filter(Boolean) : undefined });
   console.log(`cleaned ${r.cleaned}, skipped ${r.skipped}, failed ${r.failed}${r.model ? ` (model ${r.model})` : ""}`);
   for (const d of r.details) console.log(`  ${d.id}: ${d.fixes.length ? d.fixes.join(", ") : "no deterministic fixes"}${d.llm ? " + llm" : ""}${d.reason ? ` (${d.reason})` : ""}`);
+  printModelsNote(note);
 });
 register("entities", "entities dedup [--dry-run]", async ({ dataDir, positional, flags }) => {
   if (positional[0] !== "dedup") throw new Error("usage: jarvis entities dedup [--dry-run]");
@@ -211,11 +229,14 @@ register("entities", "entities dedup [--dry-run]", async ({ dataDir, positional,
 register("ask", 'ask "<question>" [--mode --limit]', async ({ dataDir, positional, flags }) => {
   const q = positional.join(" ");
   if (!q) throw new Error('usage: jarvis ask "<question>"');
-  const r = await ask(dataDir(), await getRouter(), q, { mode: flagStr(flags, "mode") as SearchMode | undefined, limit: flagInt(flags, "limit") });
+  const { router, note } = await loadRouter();
+  const r = await ask(dataDir(), router, q, { mode: flagStr(flags, "mode") as SearchMode | undefined, limit: flagInt(flags, "limit") });
   console.log(r.answer);
   if (r.citations.length) console.log("\nSources:\n" + r.citations.map((c) => `  [${c.docId}] ${c.title}`).join("\n"));
   console.log(`\n(model: ${r.model})`);
-  if (r.skipped) console.log(`fix: ${r.skipped}`);
+  // The note's fix line stands in for ask's own: the file has to load before adding a model to it can help.
+  if (r.skipped && !note) console.log(`fix: ${r.skipped}`);
+  printModelsNote(note);
 });
 register("models", "models  (configured models and availability)", async () => {
   const router = await getRouter();
@@ -461,16 +482,20 @@ register("initiative", 'initiative add "<title>" --goal "<what done looks like>"
     }
     case "show": {
       const d = await showInitiative(dir, need(), { all: flagBool(flags, "all") });
-      const sug = await initiativeSuggestions(dir, id!, { router: await getRouter(), limit: 5 });
+      const { router, note } = await loadRouter();
+      const sug = await initiativeSuggestions(dir, id!, { router, limit: 5 });
       console.log(formatInitiativeShow(d, sug.model ? sug.suggestions : null, style()));
+      printModelsNote(note);
       return;
     }
     case "suggest": {
       const d = await showInitiative(dir, need());
-      const sug = await initiativeSuggestions(dir, id!, { router: await getRouter() });
+      const { router, note } = await loadRouter();
+      const sug = await initiativeSuggestions(dir, id!, { router });
       if (!sug.model) console.log("no suggestions: no model is available (jarvis doctor shows why)");
       else if (!sug.suggestions.length) console.log("no suggestions");
       else console.log(`suggestions for ${d.initiative.title}:\n` + suggestionLines(id!, sug.suggestions, style()).join("\n"));
+      printModelsNote(note);
       return;
     }
     case "close": {
@@ -500,7 +525,7 @@ register("link", `link <src> <dst[,dst]> [--relation ${LINK_RELATIONS.join("|")}
 // ---- presentations, inbox, meeting summaries ----
 import { promotePresentation, sharePresentation } from "./core/presentations.ts";
 import { scanInbox } from "./core/inbox.ts";
-import { draftMeetingSummary } from "./core/meetingSummary.ts";
+import { draftMeetingSummary, NoSynthesisModelError } from "./core/meetingSummary.ts";
 
 register("presentation", "presentation share <file-or-dir> --slug <slug> [--title --author] | promote <docId> --slug <slug>", async ({ dataDir, positional, flags }) => {
   const [sub, target] = positional;
@@ -516,16 +541,26 @@ register("presentation", "presentation share <file-or-dir> --slug <slug> [--titl
   await reindex(dataDir(), { embed: false });
 });
 register("scan-inbox", "scan-inbox [--inbox <dir> --llm --commit --dry-run --limit]", async ({ dataDir, flags }) => {
-  const r = await scanInbox(dataDir(), { inbox: flagStr(flags, "inbox"), llm: flagBool(flags, "llm"), commit: flagBool(flags, "commit"), dryRun: flagBool(flags, "dry-run"), limit: flagInt(flags, "limit"), router: await getRouter(), log: (s) => console.log(s) });
+  const { router, note } = await loadRouter();
+  const r = await scanInbox(dataDir(), { inbox: flagStr(flags, "inbox"), llm: flagBool(flags, "llm"), commit: flagBool(flags, "commit"), dryRun: flagBool(flags, "dry-run"), limit: flagInt(flags, "limit"), router, log: (s) => console.log(s) });
   console.log(`inbox ${r.inbox}: ${r.results.length} folder(s)`);
   for (const x of r.results) console.log(`  ${x.slug}: ${x.status}${x.reason ? ` (${x.reason})` : ""}${x.docId ? `  doc ${x.docId}` : ""}${x.briefingId ? `  briefing ${x.briefingId}` : ""}`);
+  printModelsNote(note);
 });
 register("summarize", "summarize <docId> [--commit]", async ({ dataDir, positional, flags }) => {
   if (!positional[0]) throw new Error("usage: jarvis summarize <docId> [--commit]");
-  const b = await draftMeetingSummary(dataDir(), await getRouter(), positional[0], { commit: flagBool(flags, "commit"), author: flagStr(flags, "author") });
-  if (!b) return;
-  console.log(`${b.status} briefing ${b.id}  "${b.title}"`);
-  await reindex(dataDir(), { embed: false });
+  const { router, note } = await loadRouter();
+  try {
+    const b = await draftMeetingSummary(dataDir(), router, positional[0], { commit: flagBool(flags, "commit"), author: flagStr(flags, "author") });
+    if (!b) return;
+    console.log(`${b.status} briefing ${b.id}  "${b.title}"`);
+    await reindex(dataDir(), { embed: false });
+  } catch (e) {
+    // With a broken models.toml the missing model is a skipped step, not a failed command: same line, exit 0.
+    if (!note || !(e instanceof NoSynthesisModelError)) throw e;
+    console.error(`error: ${e.message}`);
+  }
+  printModelsNote(note);
 });
 
 // ---- agent instructions ----

@@ -2,6 +2,7 @@
 import { api, type InitiativeDetail, type InitiativeSuggestion, type InitiativeTask, type TiedItem } from "../api.ts";
 import { entryLine, fmtDate, h, itemHref, modal, toast } from "../ui.ts";
 import { UNDO_MS } from "../tasks.ts";
+import { DOC_TYPES } from "../doctypes.ts";
 import { emitInitiativeProgress } from "../initiativeBus.ts";
 import type { DocCtx, DocPage } from "../docview.ts";
 import { progress, statusPill } from "./common.ts";
@@ -12,7 +13,7 @@ export const timing = { undoMs: UNDO_MS };
 /** Tied boxes show this many rows before "Show all". */
 export const SHOWN = 10;
 
-type Suggest = { state: "loading" } | { state: "nomodel" } | { state: "ready"; items: InitiativeSuggestion[] };
+type Suggest = { state: "loading" } | { state: "nomodel" } | { state: "unloadable"; file: string } | { state: "ready"; items: InitiativeSuggestion[] };
 type BoxKey = "through" | "direct" | "suggested";
 
 /** The initiative's tab; a missing initiative throws the 404 the document view turns into its "isn't here any more" state. */
@@ -66,12 +67,13 @@ export async function initiativePage(id: string, ctx: DocCtx): Promise<DocPage> 
     const suggestBody = suggest.state === "loading"
       ? [h("div", { class: "jv-sk-rows" }, h("div", { class: "muted small" }, "Looking for captures that belong…"), h("div", { class: "jv-sk w90" }), h("div", { class: "jv-sk w60" }))]
       : suggest.state === "nomodel" ? [empty("No model is available, so nothing is suggested.")]
+      : suggest.state === "unloadable" ? [empty(`Nothing is suggested: ${suggest.file} could not be loaded.`)]
       : sugRows.length === 0 ? [empty("Nothing else seems to belong yet.")]
       : folded("suggested", sugRows.map((s) => h("div", { class: "jv-trow jv-sug" }, h("div", { class: "jv-sugmain" }, h("a", { href: itemHref(s), title: s.title }, s.title), h("div", { class: "jv-via" }, s.reason)),
         h("button", { class: "jv-accept", "data-sug": s.id, disabled: accepting.has(s.id) ? "" : null, onClick: () => void accept(s) }, accepting.has(s.id) ? "Accepting…" : "Accept"))));
     const ask = h("button", { onClick: () => ctx.askAbout({ type: "initiative", ids: [id] }, i.title) }, "Ask about this");
     const toggle = h("button", { "data-act": closed ? "reopen" : "close", onClick: () => void (closed ? reopen() : close()) }, closed ? "Reopen" : "Close initiative");
-    const kind = h("span", { class: "jv-dkind" }, "Initiative");
+    const kind = h("span", { class: "jv-dkind" }, DOC_TYPES.initiative.label);
     const tail = closed ? `closed ${fmtDate(i.closed_at)} by ${i.closed_by ?? "unknown"}` : entryLine(`started ${fmtDate(i.created_at)}`, i.updated_at ? `updated ${fmtDate(i.updated_at)}` : null);
     const ownerPiece = editing?.field === "owner" ? editing.editor.el : readPiece("owner", "span", "jv-owner", i.owner || "no owner");
     const meta = h("div", { class: "muted small jv-meta" }, "Initiative · ", ownerPiece, ` · ${tail}`);
@@ -126,7 +128,7 @@ export async function initiativePage(id: string, ctx: DocCtx): Promise<DocPage> 
     if (field === "title") {
       heading.textContent = value;
       heading.title = value;
-      ctx.loaded(value, "Initiative");
+      ctx.loaded(value, DOC_TYPES.initiative.label);
     }
   }
   /** Open the editor for `field`; one at a time, so an open one is saved first (and stays if it cannot be). */
@@ -230,6 +232,6 @@ export async function initiativePage(id: string, ctx: DocCtx): Promise<DocPage> 
   }
 
   draw();
-  void api.initiativeSuggest(id).then((r) => { suggest = r.model ? { state: "ready", items: r.suggestions } : { state: "nomodel" }; draw(); }, () => { suggest = { state: "ready", items: [] }; draw(); });
-  return { el: host, title: d.initiative.title, kind: "Initiative" };
+  void api.initiativeSuggest(id).then((r) => { suggest = r.unloadable ? { state: "unloadable", file: r.unloadable } : r.model ? { state: "ready", items: r.suggestions } : { state: "nomodel" }; draw(); }, () => { suggest = { state: "ready", items: [] }; draw(); });
+  return { el: host, title: d.initiative.title, kind: DOC_TYPES.initiative.label };
 }

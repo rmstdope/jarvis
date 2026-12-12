@@ -1,4 +1,27 @@
 export type TaskKind = "tag" | "summary" | "entities" | "edge-judge" | "cleanup" | "synthesis";
+/** Stable classifications for model/provider failures used by sync and doctor guidance. */
+export type ProviderErrorCode = "model-refused" | "provider-unavailable" | "provider-error";
+/** A provider failure with a stable classification independent of its user-facing message. */
+export class ProviderError extends Error {
+  constructor(readonly code: ProviderErrorCode, message: string) {
+    super(message);
+    this.name = "ProviderError";
+  }
+}
+/** A sentence that fixes something, split around its command so no reader has to find the command in prose. */
+export interface Fix {
+  before: string;
+  command: string;
+  after: string;
+}
+/** The fix as the one sentence a terminal prints. */
+export function fixSentence(fix: Fix): string {
+  return `${fix.before}${fix.command}${fix.after}`;
+}
+/** Return the stable code carried by a provider error, if it has one. */
+export function providerErrorCode(error: unknown): ProviderErrorCode | undefined {
+  return error instanceof ProviderError ? error.code : undefined;
+}
 export type Quality = "cheap" | "standard" | "high";
 export type ReasoningEffort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 export interface TaskProfile {

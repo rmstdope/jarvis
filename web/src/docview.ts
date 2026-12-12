@@ -5,6 +5,7 @@ import { viewBriefing } from "./pages/briefings.ts";
 import { initiativePage } from "./pages/initiative.ts";
 import type { Ctx } from "./pages/common.ts";
 import type { DocRef } from "./tabs.ts";
+import { DOC_TYPES, type DocType } from "./doctypes.ts";
 import { kindLabel, speakerTurns } from "./transcript.ts";
 import { entryLine, fmtDate, h } from "./ui.ts";
 import { editNoteInPlace, type NoteEditor } from "./noteedit.ts";
@@ -69,7 +70,7 @@ export function renderDoc(ref: DocRef, ctx: DocCtx): DocView {
   const run = async (again = false) => {
     if (!again) el.replaceChildren(placeholder());
     try {
-      const page = ref.type === "initiative" ? await initiativePage(ref.id, ctx) : ref.type === "briefing" ? await briefingPage(ref.id, ctx) : ref.type === "presentation" ? await presentationPage(ref.id, ctx) : await itemPage(ref.id, ctx, reload);
+      const page = await PAGE_OF[ref.type](ref.id, ctx, reload);
       dispose = page.dispose;
       el.replaceChildren(page.el);
       if (again) el.querySelector<HTMLElement>("[data-edit]")?.focus();
@@ -85,6 +86,10 @@ export function renderDoc(ref: DocRef, ctx: DocCtx): DocView {
 /** A drawn tab body with the title and kind badge the tab takes. */
 export interface DocPage { el: HTMLElement; title: string; kind: string; dispose?(): void; }
 type Page = DocPage;
+/** The page each document type is drawn as: a type without one does not typecheck. */
+const PAGE_OF: Record<DocType, (id: string, ctx: DocCtx, reload: () => void) => Promise<Page>> = {
+  item: itemPage, briefing: briefingPage, presentation: presentationPage, initiative: initiativePage,
+};
 
 /** Above a task's title: its initiative and how far that has got, kept current while the initiative's own tab is ticked. */
 function initiativeLine(i: { id: string; title: string; done: number; total: number } | undefined): HTMLElement | null {
@@ -174,8 +179,8 @@ async function briefingPage(id: string, ctx: DocCtx): Promise<Page> {
   view.querySelector(".jv-trail")?.remove(); // a tab is the whole page: no "Briefings ›" trail
   const title = view.querySelector<HTMLElement>(".jv-title");
   title?.setAttribute("data-doc-title", ""); title?.setAttribute("tabindex", "-1");
-  view.querySelector(".jv-titlerow")?.prepend(h("span", { class: "jv-dkind" }, "Briefing"));
-  return { el: view, title: title?.textContent ?? id, kind: "Briefing" };
+  view.querySelector(".jv-titlerow")?.prepend(h("span", { class: "jv-dkind" }, DOC_TYPES.briefing.label));
+  return { el: view, title: title?.textContent ?? id, kind: DOC_TYPES.briefing.label };
 }
 
 async function presentationPage(id: string, ctx: DocCtx): Promise<Page> {
@@ -206,7 +211,7 @@ async function presentationPage(id: string, ctx: DocCtx): Promise<Page> {
   });
   const present = h("button", { onClick: () => { stage.classList.add("jv-presenting"); stage.tabIndex = -1; stage.focus(); } }, "Present");
   const slidecraft = presentControl(p.slidecraft, ctx.inApp?.() ?? false);
-  const head = header("Presentation", p.title, [present, slidecraft, h("button", { onClick: () => ctx.askAbout({ type: "item", ids: [p.slug] }, p.title) }, "Ask about this")]);
+  const head = header(DOC_TYPES.presentation.label, p.title, [present, slidecraft, h("button", { onClick: () => ctx.askAbout({ type: "item", ids: [p.slug] }, p.title) }, "Ask about this")]);
   draw();
-  return { el: h("div", {}, head.el, h("div", { class: "jv-dbody" }, h("div", { class: "muted small jv-meta" }, `${p.slug} · added ${fmtDate(p.created_at)} by ${p.author}`), stage)), title: p.title, kind: "Presentation" };
+  return { el: h("div", {}, head.el, h("div", { class: "jv-dbody" }, h("div", { class: "muted small jv-meta" }, `${p.slug} · added ${fmtDate(p.created_at)} by ${p.author}`), stage)), title: p.title, kind: DOC_TYPES.presentation.label };
 }

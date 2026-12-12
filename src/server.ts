@@ -12,7 +12,8 @@ import { withDb, withDbAsync } from "./core/db.ts";
 import type { Source } from "./core/constants.ts";
 import { ASK_MAX_LIMIT } from "./core/constants.ts";
 import { ask } from "./core/ask.ts";
-import { getRouter } from "./providers/index.ts";
+import { loadRouter } from "./providers/index.ts";
+import type { Router } from "./providers/router.ts";
 import { ModelsConfigError } from "./providers/models.ts";
 import "./core/passes.ts";
 import { decorateItems, initiativeOfTask } from "./core/initiativeDecor.ts";
@@ -28,24 +29,44 @@ route("GET", "/api/me", () => {
   return json(name ? { name } : {});
 });
 
+/**
+ * What `POST /api/capture` reads. Every field is optional and the types say what callers are meant to send, not
+ * what was checked: the route verifies only `title`, the body, `tags` being a list and `starred` being a boolean.
+ */
+export interface CaptureRequest {
+  source?: Source;
+  url?: string;
+  source_url?: string;
+  title?: string;
+  body?: string;
+  content?: string;
+  author?: string;
+  byline?: string;
+  source_author?: string;
+  capturedAt?: string;
+  metadata?: Record<string, unknown>;
+  tags?: string[];
+  starred?: boolean;
+}
+
 route("POST", "/api/capture", async (req, _u, _p, ctx) => {
-  const b = await body<Record<string, unknown>>(req);
-  const url = (b.source_url ?? b.url) as string | undefined;
-  const content = (b.body ?? b.content) as string | undefined;
+  const b = await body<CaptureRequest>(req);
+  const url = b.source_url ?? b.url;
+  const content = b.body ?? b.content;
   if (!b.title || typeof b.title !== "string") return error("title is required");
   if (typeof content !== "string") return error("body (or content) is required");
-  const metadata: Record<string, unknown> = { ...((b.metadata as Record<string, unknown>) ?? {}) };
+  const metadata: Record<string, unknown> = { ...(b.metadata ?? {}) };
   if (b.capturedAt) metadata.capturedAt = b.capturedAt;
   const byline = b.source_author ?? b.byline;
   if (byline) metadata.source_author = byline;
   const payload: CapturePayload = {
-    source: ((b.source as Source) ?? (url ? "web" : "paste")) as Source,
+    source: b.source ?? (url ? "web" : "paste"),
     title: b.title,
     body: content,
-    author: b.author as string | undefined,
+    author: b.author,
     source_url: url,
     metadata: Object.keys(metadata).length ? metadata : undefined,
-    tags: Array.isArray(b.tags) ? (b.tags as string[]) : undefined,
+    tags: Array.isArray(b.tags) ? b.tags : undefined,
     starred: typeof b.starred === "boolean" ? b.starred : undefined,
   };
   try {
@@ -139,8 +160,11 @@ route("POST", "/api/ask", async (req, _u, _p, ctx) => {
   const q = b.question ?? b.q;
   if (!q || typeof q !== "string") return error("question is required");
   const limit = Math.min(ASK_MAX_LIMIT, Math.max(1, Number(b.limit ?? 5) || 5));
-  const router = (ctx.router as Awaited<ReturnType<typeof getRouter>> | undefined) ?? (await getRouter());
-  return json(await ask(ctx.dataDir, router, q, { mode: b.mode, limit }));
+  const given = ctx.router as Router | null | undefined;
+  const { router, note } = given ? { router: given, note: null } : await loadRouter();
+  const r = await ask(ctx.dataDir, router, q, { mode: b.mode, limit });
+  // The file and the cause, no CLI instruction (jv-jbf).
+  return json(note ? { ...r, skipped: note.summary } : r);
 });
 
 const MIME: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon", ".json": "application/json" };

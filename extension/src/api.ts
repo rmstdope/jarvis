@@ -1,6 +1,6 @@
 /** Typed client for the local service (the same contract the web UI and server share). */
 export interface PagePayload {
-  url: string; title: string; content: string; starred?: boolean; forceUpdate?: boolean; capturedAt: string;
+  url: string; title: string; content: string; starred?: boolean; capturedAt: string;
   byline?: string; metadata: { dwell_time_seconds?: number; source_author?: string };
 }
 export interface CaptureResult { id: string; status: "captured" | "updated"; title: string; }
@@ -8,10 +8,13 @@ export interface ItemSummary { id: string; title: string; source: string; create
 export interface SearchHit { docId: string; title: string; snippet: string; score: number; source: string; }
 export interface TaskItem { id: string; title: string; status: "open" | "done"; owner: string; due?: string; links: number; }
 
+/** No answer from the service: it isn't running, or the connection failed. The message is the browser's own. */
+export class UnreachableError extends Error {}
+
 export class Api {
   constructor(private base: string) {}
   private async req<T>(method: string, path: string, body?: unknown): Promise<T> {
-    const r = await fetch(`${this.base}${path}`, { method, headers: body === undefined ? undefined : { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+    const r = await fetch(`${this.base}${path}`, { method, headers: body === undefined ? undefined : { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) }).catch((e: Error) => { throw new UnreachableError(e.message); });
     const data = (await r.json().catch(() => ({}))) as { error?: string };
     if (!r.ok) throw new Error(data.error ?? `${r.status}`);
     return data as T;

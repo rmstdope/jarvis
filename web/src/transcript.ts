@@ -1,6 +1,7 @@
 /** Pure helpers for the document tabs: speaker turns of a transcript and the badge of a source. */
+import { DOC_TYPES, docTypeOf } from "./doctypes.ts";
 
-/** The agreed kind badge for a stored source (`briefing` and `presentation` included). */
+/** The agreed kind badge for a stored source: a source with a page type of its own takes that type's word. */
 export function kindLabel(source: string): string {
   switch (source) {
     case "task": return "Task";
@@ -8,10 +9,7 @@ export function kindLabel(source: string): string {
     case "youtube": return "Video transcript";
     case "meeting": return "Meeting transcript";
     case "pdf": return "PDF";
-    case "briefing": return "Briefing";
-    case "presentation": return "Presentation";
-    case "initiative": return "Initiative";
-    default: return "Note";
+    default: return DOC_TYPES[docTypeOf(source)].label;
   }
 }
 

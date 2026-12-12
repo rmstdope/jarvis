@@ -3,9 +3,10 @@ import { api } from "./api.ts";
 import { getPref, setPref } from "./prefs.ts";
 import { createTasks } from "./tasks.ts";
 import { docRefFor, tabKey, type DocRef } from "./tabs.ts";
+import { DOC_TYPES } from "./doctypes.ts";
 import { kindLabel } from "./transcript.ts";
 import { drawCard, keptCount, type ChoiceOption, type WebChange } from "./changes.ts";
-import { h, modal, toast } from "./ui.ts";
+import { h, itemHref, modal, toast } from "./ui.ts";
 import { escapePath, findMention, headerFor, middleCut, narrow, splitPath, type DirEntry } from "./atpath.ts";
 import { addCopyStrips } from "./codecopy.ts";
 import { renderMarkdown } from "../../src/briefings/markdown.ts";
@@ -51,8 +52,8 @@ export function fileProblem(f: { name: string; size: number }): string | null {
   return f.size > MAX_FILE_BYTES ? `${f.name} — larger than 25 MB` : null;
 }
 interface Pending { file: File; problem: string | null }
-interface Msg { role: "user" | "assistant"; text: string; files?: { name: string; size: number }[]; changes?: WebChange[]; /** Length of `text` when the first change arrived: the card sits there. Absent on replies saved before it existed (card first). */ changesAt?: number; steps?: Step[]; sources?: { docId: string; title: string; source?: string; detail?: string }[]; chosen?: Record<string, string>; status?: "streaming" | "done" | "stopped" | "failed"; question?: string; cards?: { type: DocRef["type"]; id: string; title: string; kind: string }[] }
-interface Conv { conversationId?: string; sessionId?: string; scope: Scope; attached?: { id: string; title: string }; messages: Msg[] }
+interface Msg { role: "user" | "assistant"; text: string; files?: { name: string; size: number }[]; changes?: WebChange[]; /** Length of `text` when the first change arrived: the card sits there. Absent on replies saved before it existed (card first). */ changesAt?: number; steps?: Step[]; sources?: { docId: string; title: string; source?: string; detail?: string }[]; chosen?: Record<string, string>; /** Title changes of later answers that Try again removed: the mentions up to this message still follow them. */ dropped?: WebChange[]; status?: "streaming" | "done" | "stopped" | "failed"; question?: string; cards?: { type: DocRef["type"]; id: string; title: string; kind: string }[] }
+interface Conv { conversationId?: string; sessionId?: string; scope: Scope; attached?: { id: string; title: string }; /** The one record of the title each initiative of the conversation has now, by id (jv-tff). The title stored beside a chip, pill or card is only what an older saved chat falls back on. */ titles?: Record<string, string>; messages: Msg[] }
 
 /** "Good morning" before noon, "Good afternoon" until 18:00, "Good evening" after; with the name when known. */
 export function greeting(hour: number, name?: string): string {
@@ -75,13 +76,17 @@ export interface Chat {
   focusInput(): void;
   /** Redraw (the cards outline the document whose tab is shown). */
   redraw(): void;
+  /** The title the document has now: the one the conversation holds for an initiative, else `stored` (jv-tff). */
+  titleOf(ref: DocRef, stored: string): string;
+  /** A page read this title of the document; it replaces the held one, when the conversation holds one. */
+  learnTitle(ref: DocRef, title: string): void;
 }
 
-/** The markdown `text` with the link text of every `[…](jarvis://initiative/<id>)` mention that read `was` (ignoring capitals and surrounding spaces) now reading `title`; other words and links stay (jv-4u9). */
-export function retitleMentions(text: string, id: string, was: string, title: string): string {
-  const old = was.trim().toLowerCase();
-  if (!old || title.includes("]")) return text; // a title with "]" would not stay a link
-  return text.replace(/\[([^\]]*)\]\(jarvis:\/\/initiative\/([^)\s]+)\)/g, (all, t: string, i: string) => (i === id && t.trim().toLowerCase() === old ? `[${title}](jarvis://initiative/${i})` : all));
+/** The markdown `text` with the link text of every `[…](jarvis://initiative/<id>)` mention that read one of `was` (ignoring capitals and surrounding spaces) now reading `title`; other words and links stay (jv-4u9). */
+export function retitleMentions(text: string, id: string, was: readonly string[], title: string): string {
+  const old = new Set(was.map((w) => w.trim().toLowerCase()).filter(Boolean));
+  if (title.includes("]")) return text; // a title with "]" would not stay a link
+  return text.replace(/\[([^\]]*)\]\(jarvis:\/\/initiative\/([^)\s]+)\)/g, (all, t: string, i: string) => (i === id && old.has(t.trim().toLowerCase()) ? `[${title}](jarvis://initiative/${i})` : all));
 }
 const MENTION_PREFIX = "jarvis://initiative/";
 /**
@@ -102,8 +107,10 @@ export function shapeMentions(text: string, known: Set<string> | null, streaming
   if (known) out = out.replace(/\[([^\]]*)\]\(jarvis:\/\/initiative\/([^)\s]+)\)/g, (all, t: string, i: string) => (known.has(i) ? all : t));
   return out;
 }
+/** A rename of an initiative that was made (undone or not). */
+const isTitleChange = (c: WebChange): boolean => c.kind === "initiative.title" && c.ok && !!c.items[0];
 /** Build the chat view. `navigate` changes the hash; `onChange` fires when the conversation changes. */
-export function createChat(opts: { navigate: (hash: string) => void; onChange?: () => void; openQuietly?: (ref: DocRef, title: string, kind: string) => void; showDoc?: (ref: DocRef, title: string, kind: string) => void; /** A change of the conversation gave an item a new title (a rename, or its undo). */ renamed?: (ref: DocRef, title: string) => void; shownKey?: () => string | null; now?: () => Date; undoMs?: number; slowMs?: number; /** How long a code block's Copy reads Copied / Couldn't copy, in ms (2000 by default). */ copiedMs?: number }): Chat {
+export function createChat(opts: { navigate: (hash: string) => void; onChange?: () => void; openQuietly?: (ref: DocRef, title: string, kind: string) => void; showDoc?: (ref: DocRef, title: string, kind: string) => void; /** A change of the conversation gave a document a new title (a rename, or its undo): what its open page shows is stale. */ renamed?: (ref: DocRef) => void; shownKey?: () => string | null; now?: () => Date; undoMs?: number; slowMs?: number; /** How long a code block's Copy reads Copied / Couldn't copy, in ms (2000 by default). */ copiedMs?: number }): Chat {
   const now = opts.now ?? (() => new Date());
   const newId = (): string => `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
   let conv = restore();
@@ -119,6 +126,13 @@ export function createChat(opts: { navigate: (hash: string) => void; onChange?: 
   /** Messages whose steps differ from their default fold state: folded by default, except for an empty answer, which starts unfolded. */
   const flippedSteps = new Set<Msg>();
   const tasks = createTasks({ undoMs: opts.undoMs });
+  /** The title to draw for a document: the one held for an initiative, else `stored`. Everything that shows a title reads it here (jv-tff). */
+  const titleOf = (ref: DocRef, stored: string): string => (ref.type === "initiative" ? conv.titles?.[ref.id] ?? stored : stored);
+  /** Hold `title` as what the document is called now, when it is an initiative. */
+  const hold = (ref: DocRef, title: string): void => { if (ref.type === "initiative") (conv.titles ??= {})[ref.id] = title; };
+  /** True when a rename of this conversation has had `title` as a name of the document: a source may still be carrying it. */
+  const namedBefore = (ref: DocRef, title: string): boolean => ref.type === "initiative" && conv.messages.flatMap((m) => [...(m.changes ?? []), ...(m.dropped ?? [])]).some((c) => isTitleChange(c) && c.items[0].id === ref.id && (c.detail?.from === title || c.detail?.to === title));
+  const attachedTitle = (): string => titleOf({ type: conv.scope.type === "initiative" ? "initiative" : "item", id: conv.attached!.id }, conv.attached!.title);
 
   const el = h("section", { class: "jv-chat" });
   const col = h("div", { class: "jv-col" });
@@ -137,7 +151,7 @@ export function createChat(opts: { navigate: (hash: string) => void; onChange?: 
     const a = (e.target as Element | null)?.closest?.('.jv-answer a[href^="#/initiative/"]');
     if (!a || !opts.showDoc || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     e.preventDefault();
-    opts.showDoc({ type: "initiative", id: decodeURIComponent(a.getAttribute("href")!.slice("#/initiative/".length)) }, a.textContent ?? "", "Initiative");
+    opts.showDoc({ type: "initiative", id: decodeURIComponent(a.getAttribute("href")!.slice("#/initiative/".length)) }, a.textContent ?? "", DOC_TYPES.initiative.label);
   });
   let dragDepth = 0;
   const hasFiles = (e: Event) => [...((e as DragEvent).dataTransfer?.types ?? [])].includes("Files");
@@ -283,7 +297,7 @@ export function createChat(opts: { navigate: (hash: string) => void; onChange?: 
   function drawFirstScreen(): void {
     if (available === null) return;
     const ctx = conv.attached ? conv.scope.type : "jarvis";
-    col.append(h("h1", { class: "jv-hello" }, conv.attached ? `Ask about “${conv.attached.title}”.` : greeting(now().getHours(), name)));
+    col.append(h("h1", { class: "jv-hello" }, conv.attached ? `Ask about “${attachedTitle()}”.` : greeting(now().getHours(), name)));
     if (!conv.attached && available) col.append(h("p", { class: "jv-sub" }, "Ask anything about your team's knowledge — I'll cite what I find."));
     if (!available) col.append(h("div", { class: "jv-notice" }, h("h3", {}, "The agent isn't available right now."), h("p", {}, "Everything else works — search, capture and your briefings don't need it. Run jarvis doctor to see what's missing.")));
     if (!conv.attached) col.append(tasks.el);
@@ -307,6 +321,23 @@ export function createChat(opts: { navigate: (hash: string) => void; onChange?: 
     }
     return el;
   }
+  /** Text of the answer `m` with each mention of a name an initiative had before a later rename reading the title held now; the renaming answer and those after it keep their words (jv-4u9). */
+  function currentMentions(m: Msg, text: string): string {
+    const at = conv.messages.indexOf(m);
+    const earlier = new Map<string, string[]>();
+    conv.messages.slice(at).forEach((x, i) => {
+      for (const c of [...(i > 0 ? x.changes ?? [] : []), ...(x.dropped ?? [])]) {
+        if (!isTitleChange(c)) continue;
+        const id = c.items[0].id;
+        earlier.set(id, [...(earlier.get(id) ?? []), c.detail?.from ?? "", c.detail?.to ?? ""]);
+      }
+    });
+    for (const [id, was] of earlier) {
+      const title = conv.titles?.[id];
+      if (title) text = retitleMentions(text, id, was, title);
+    }
+    return text;
+  }
   function drawMessage(m: Msg): HTMLElement {
     if (m.role === "user") return h("div", { class: "jv-msg jv-user" }, m.files?.length ? h("div", { class: "jv-fchips" }, ...m.files.map((f) => h("span", { class: "jv-file", title: f.name }, h("span", { class: "jv-fn" }, `📄 ${f.name}`), ` · ${fileSize(f.size)}`))) : null, m.text);
     const parts: (HTMLElement | null)[] = [];
@@ -321,7 +352,7 @@ export function createChat(opts: { navigate: (hash: string) => void; onChange?: 
     }
     const at = m.changes?.length ? Math.min(m.changesAt ?? 0, m.text.length) : 0;
     const before = m.text.slice(0, at), after = m.text.slice(at);
-    const say = (at: "before" | "after", t: string) => (t.trim() ? answerEl(m, at, renderMarkdown(shapeMentions(t, knownInitiatives, m.status === "streaming"))) : null);
+    const say = (at: "before" | "after", t: string) => (t.trim() ? answerEl(m, at, renderMarkdown(shapeMentions(currentMentions(m, t), knownInitiatives, m.status === "streaming"))) : null);
     if (m.status !== "failed") parts.push(say("before", before));
     parts.push(drawCard(m.changes ?? [], String(conv.messages.indexOf(m)), { onUndo: (c) => void undoOne(m, c), onUndoAll: () => void undoEverything(m) }, { me: name, now: now(), chosen: (c) => chosenOption(m, c) }));
     if (m.status === "failed") parts.push(h("div", { class: "jv-failed" }, "Something went wrong and I couldn't answer.", h("button", { class: "jv-retry", onClick: () => retry(m) }, "Try again")));
@@ -331,13 +362,16 @@ export function createChat(opts: { navigate: (hash: string) => void; onChange?: 
       if (empty) parts.push(h("div", { class: "jv-noanswer" }, "I finished without writing an answer.", h("button", { class: "jv-retry", onClick: () => retry(m) }, "Try again")));
       if (m.status === "stopped") parts.push(h("div", { class: "jv-stopped muted small" }, "Stopped."));
       if (m.status !== "streaming") for (const c of m.changes ?? []) if (c.ask) parts.push(drawPicks(m, c));
-      if (m.sources?.length) parts.push(h("div", { class: "jv-chips" }, ...m.sources.map((s) => h("a", { class: s.detail ? "jv-chip jv-chip-d" : "jv-chip", href: `#/${docRefFor(s.source ?? "note", s.docId).type}/${encodeURIComponent(s.docId)}`, title: s.detail ? `${s.title} · ${s.detail}` : s.title }, s.detail ? `${s.title} · ${s.detail}` : s.title))));
+      if (m.sources?.length) parts.push(h("div", { class: "jv-chips" }, ...m.sources.map((s) => {
+        const ref = docRefFor(s.source ?? "note", s.docId), title = titleOf(ref, s.title), label = s.detail ? `${title} · ${s.detail}` : title;
+        return h("a", { class: s.detail ? "jv-chip jv-chip-d" : "jv-chip", href: itemHref({ id: s.docId, source: ref.type }), title: label }, label);
+      })));
     }
     for (const c of m.cards ?? []) {
-      const ref: DocRef = { type: c.type, id: c.id };
-      parts.push(h("button", { class: `jv-docard${opts.shownKey?.() === tabKey(ref) ? " jv-on" : ""}`, onClick: () => opts.showDoc?.(ref, c.title, c.kind) },
-        h("span", { class: "jv-docard-i" }, c.type === "briefing" ? "▤" : c.type === "presentation" ? "▣" : "▫"),
-        h("span", { class: "jv-docard-b" }, h("span", { class: "jv-docard-t" }, c.title), h("span", { class: "jv-docard-s" }, `${c.kind} · opened in a tab`))));
+      const ref: DocRef = { type: c.type, id: c.id }, title = titleOf(ref, c.title);
+      parts.push(h("button", { class: `jv-docard${opts.shownKey?.() === tabKey(ref) ? " jv-on" : ""}`, onClick: () => opts.showDoc?.(ref, title, c.kind) },
+        h("span", { class: "jv-docard-i" }, DOC_TYPES[c.type].icon),
+        h("span", { class: "jv-docard-b" }, h("span", { class: "jv-docard-t" }, title), h("span", { class: "jv-docard-s" }, `${c.kind} · opened in a tab`))));
     }
     return h("div", { class: "jv-msg jv-a" }, ...parts);
   }
@@ -366,7 +400,7 @@ export function createChat(opts: { navigate: (hash: string) => void; onChange?: 
     attachRow.replaceChildren();
     fileRow.replaceChildren(...pending.map((p, i) => h("span", { class: `jv-file${p.problem ? " jv-bad" : ""}`, title: p.file.name }, h("span", { class: "jv-fn" }, p.problem ? `⚠ ${p.problem}` : `📄 ${p.file.name}`), p.problem ? "" : ` · ${fileSize(p.file.size)}`, h("button", { class: "jv-file-x", "aria-label": `Remove ${p.file.name}`, title: "Remove", onClick: () => removeFile(i) }, "×"))));
     fileRow.hidden = pending.length === 0;
-    if (conv.attached) attachRow.append(h("span", { class: "jv-attach", title: conv.attached.title }, h("span", { class: "jv-attach-t" }, conv.scope.type === "initiative" ? `◎ ${conv.attached.title}` : conv.attached.title), h("button", { "aria-label": "Remove", title: "Remove", onClick: detach }, "×")));
+    if (conv.attached) attachRow.append(h("span", { class: "jv-attach", title: attachedTitle() }, h("span", { class: "jv-attach-t" }, conv.scope.type === "initiative" ? `${DOC_TYPES.initiative.icon} ${attachedTitle()}` : attachedTitle()), h("button", { "aria-label": "Remove", title: "Remove", onClick: detach }, "×")));
     const action = answering
       ? h("button", { class: "jv-stop", title: "Stop", "aria-label": "Stop", onClick: () => stop() }, "■")
       : h("button", { class: "jv-send", title: "Send", "aria-label": "Send", disabled: off ? "" : null, onClick: () => void send(input.value) }, "↑");
@@ -433,8 +467,14 @@ export function createChat(opts: { navigate: (hash: string) => void; onChange?: 
           a.steps!.push({ text: e.text, done: false });
         } else if (e.type === "open") {
           const ref = docRefFor(e.source ?? "note", e.docId), title = e.title ?? e.docId, kind = kindLabel(e.source ?? "note");
+          if (e.title) hold(ref, e.title);
           if (!(a.cards ??= []).some((c) => c.id === ref.id && c.type === ref.type)) { a.cards.push({ ...ref, title, kind }); opts.openQuietly?.(ref, title, kind); }
-        } else if (e.type === "source" && e.docId && !a.sources!.some((s) => s.docId === e.docId)) a.sources!.push({ docId: e.docId, title: e.title ?? e.docId, source: e.source, detail: e.detail });
+        } else if (e.type === "source" && e.docId && !a.sources!.some((s) => s.docId === e.docId)) {
+          // A session whose first turn was stopped sends the title it started with again: a name already renamed away is not news.
+          const ref = docRefFor(e.source ?? "note", e.docId);
+          if (e.title && !namedBefore(ref, e.title)) hold(ref, e.title);
+          a.sources!.push({ docId: e.docId, title: e.title ?? e.docId, source: e.source, detail: e.detail });
+        }
         else if (e.type === "error") a.status = "failed";
         persist(); render(); toBottom();
       });
@@ -461,6 +501,8 @@ export function createChat(opts: { navigate: (hash: string) => void; onChange?: 
   function retry(m: Msg): void {
     const i = conv.messages.indexOf(m);
     if (i < 1 || !m.question || answering || available === false) return;
+    const renames = (m.changes ?? []).concat(m.dropped ?? []).filter(isTitleChange), before = conv.messages[i - 2];
+    if (before && renames.length) before.dropped = [...(before.dropped ?? []), ...renames];
     conv.messages.splice(i - 1, 2);
     void send(m.question);
   }
@@ -472,20 +514,14 @@ export function createChat(opts: { navigate: (hash: string) => void; onChange?: 
     for (const m of conv.messages) if (m.changes) m.changes = m.changes.map((c) => { const u = by.get(c.id); if (u?.undone && !c.undone) settled.push(u); return u ?? c; });
     return settled.reverse();
   }
-  /** An initiative renamed (or its rename undone) by the chat: the scope chip, every answer's source pill and card for it (jv-9oe), its earlier answers' inline mentions (jv-4u9) and its open tab take the title it has now (jv-maq). Rows apply in order, so undone rows come newest first and the oldest `from` stands. */
+  /** An initiative renamed (or its rename undone) by the chat: the conversation holds the title it has now, and its open page is drawn afresh (jv-maq). Rows apply in order, so undone rows come newest first and the oldest `from` stands. */
   function retitle(changes: WebChange[]): void {
     for (const c of changes) {
       const it = c.items[0], title = c.undone ? c.detail?.from : c.detail?.to;
-      if (c.kind !== "initiative.title" || !c.ok || !it || !title) continue;
-      if (conv.attached?.id === it.id) conv.attached = { ...conv.attached, title };
-      const at = conv.messages.findIndex((m) => m.changes?.some((x) => x.id === c.id));
-      const was = (c.undone ? c.detail?.to : c.detail?.from) ?? "";
-      conv.messages.forEach((m, i) => { if (m.role === "assistant" && i < at) m.text = retitleMentions(m.text, it.id, was, title); });
-      for (const m of conv.messages) {
-        for (const s of m.sources ?? []) if (s.docId === it.id && s.source === "initiative") s.title = title;
-        for (const d of m.cards ?? []) if (d.id === it.id && d.type === "initiative") d.title = title;
-      }
-      opts.renamed?.({ type: "initiative", id: it.id }, title);
+      if (!isTitleChange(c) || !title) continue;
+      const ref: DocRef = { type: "initiative", id: it.id };
+      hold(ref, title);
+      opts.renamed?.(ref);
     }
   }
   /** After an Undo the focus goes to the next row's Undo, else Undo all, else the typing box. */
@@ -517,6 +553,7 @@ export function createChat(opts: { navigate: (hash: string) => void; onChange?: 
   function begin(scope: Scope, attached?: { id: string; title: string }): void {
     resetConv();
     conv.scope = scope; conv.attached = attached;
+    if (attached && scope.type === "initiative") hold({ type: "initiative", id: attached.id }, attached.title);
     persist(); render();
     opts.navigate("#/chat");
     void refresh();
@@ -553,5 +590,10 @@ export function createChat(opts: { navigate: (hash: string) => void; onChange?: 
     stop,
     focusInput: () => input.focus(),
     redraw: () => render(),
+    titleOf,
+    learnTitle(ref, title) {
+      if (titleOf(ref, title) === title) return; // nothing held, or nothing new
+      hold(ref, title); persist(); render();
+    },
   };
 }

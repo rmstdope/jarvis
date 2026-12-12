@@ -2,10 +2,11 @@ import { ulid } from "ulid";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { basename, extname, join } from "node:path";
 import { AcpClient, spawnCopilotAcp, type AcpTransport } from "./acp.ts";
+import { COPILOT_CLI_DEFAULT } from "../providers/copilot.ts";
 import { ActionFilter, resolveRefs, type ParsedAction } from "./action-blocks.ts";
 import { TOOLS, isTranscriptFile, runTool } from "./actions.ts";
 import { ChangeLog, type Change } from "./changes.ts";
-import { loadConfig } from "../core/config.ts";
+import { configuredChatModel, loadConfig } from "../core/config.ts";
 import { ftsQuery, keywordSearchRaw } from "../core/search.ts";
 import { openDb } from "../core/db.ts";
 import { readDocFile } from "../core/docs.ts";
@@ -124,9 +125,9 @@ export interface ChatSession {
   references: ReferenceState;
 }
 
-/** The configured chat model id (`JARVIS_CHAT_MODEL`, else config `chatModel`); undefined lets Copilot pick its default. */
-export function chatModel(): string | undefined {
-  return process.env.JARVIS_CHAT_MODEL || (loadConfig() as { chatModel?: string }).chatModel || undefined;
+/** The configured chat model id (`JARVIS_CHAT_MODEL`, else config `chatModel`); default lets Copilot pick its account model. */
+export function chatModel(): string {
+  return configuredChatModel() ?? COPILOT_CLI_DEFAULT;
 }
 
 const STOP = new Set("a an the and or of to in on for with is are was were be been it this that these those i you we they he she what which who whom how why when where do does did can could should would will shall may might about from by as at into over under not no yes me my our your their its than then there here up down out off just so if but".split(" "));
@@ -155,7 +156,7 @@ function sourceDetails(dataDir: string, sources: { docId: string; title: string 
 }
 
 export interface ChatDeps {
-  spawn?: (model: string | undefined, cwd: string) => AcpTransport;
+  spawn?: (model: string, cwd: string) => AcpTransport;
   now?: () => number;
 }
 

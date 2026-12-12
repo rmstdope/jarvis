@@ -1,16 +1,23 @@
 import type { WebChange } from "./changes.ts";
 /** Same-origin thin client for the local service. */
 export interface ItemSummary { initiative?: InitiativeRef; progress?: InitiativeProgress; id: string; source: string; title: string; author: string; created_at: string; updated_at: string | null; updated_by: string | null; source_url: string | null; starred: boolean; summary: string | null; tags: string[]; metadata: Record<string, unknown> | null; }
-export interface Item extends ItemSummary { body: string; proc_version: number; file_path: string | null; }
+export interface Item extends Omit<ItemSummary, "initiative" | "progress"> { body: string; proc_version: number; file_path: string | null; }
 export interface ItemEdge { otherId: string; otherTitle: string | null; relation: string; createdBy: string; weight: number | null; direction: "out" | "in"; }
 export interface SearchHit { initiative?: InitiativeRef; progress?: InitiativeProgress; docId: string; title: string; snippet: string; score: number; source: string; author?: string; createdAt?: string; }
 export interface Facet { value: string; count: number; }
 export interface Page { offset: number; limit: number; total: number; hasMore: boolean; }
 export interface BrowseResult { added: ItemSummary[]; updated: ItemSummary[]; pagination: { added: Page; updated: Page }; facets: { sources: Facet[]; authors: Facet[]; tags: Facet[] }; }
 export interface BriefingSummary { id: string; title: string; subtitle?: string; createdAt: string; updatedAt: string; kind: string; trail?: string; status?: string; tags?: string[]; author?: string; }
-export interface BriefingDetail extends BriefingSummary { frontmatter: Record<string, unknown>; tree: unknown[]; toc: { level: number; text: string; slug: string }[] | null; html?: string; }
+/** `GET /api/briefing/:id` sends neither `author` nor `tags`, unlike the list. */
+export interface BriefingDetail extends Omit<BriefingSummary, "author" | "tags"> { frontmatter: Record<string, unknown>; tree: unknown[]; toc: { level: number; text: string; slug: string }[] | null; html?: string; }
 export interface Comment { id: string; status: string; author?: string; comment: string; createdAt: string; }
-export interface SyncResult { remote: boolean; committed: number; committedEnriched: number; pulled: boolean; pushed: boolean; conflicted: string[]; reindexed?: { docsIndexed: number; chunksEmbedded: number }; collisions: { source_url: string; ids: string[] }[]; notes: string[]; failures: SyncStepFailure[]; }
+/** Stable category for a note returned by sync. */
+export type SyncNoteKind = "models-config" | "push" | "pull" | "duplicate" | "embedder" | "model-step" | "other";
+/** The API note contract mirrored from core without importing server code into the web bundle. */
+export interface SyncNote { kind: SyncNoteKind; message: string; fix?: SyncFix; step?: string; }
+/** A sentence that fixes something, split around its command so the shell can show the command as code. */
+export interface SyncFix { before: string; command: string; after: string }
+export interface SyncResult { remote: boolean; committed: number; committedEnriched: number; pulled: boolean; pushed: boolean; conflicted: string[]; reindexed?: { docsIndexed: number; chunksEmbedded: number }; collisions: { source_url: string; ids: string[] }[]; notes: SyncNote[]; failures: SyncStepFailure[]; }
 /** A model step a sync ran that failed for `failed` units (items for enrich, batches for refine). */
 export interface SyncStepFailure { step: string; failed: number; reason: string; doctor: boolean; }
 export interface PresentationSummary { id: string; slug: string; title: string; author: string; created_at: string; updated_at?: string; indexed: boolean; slidecraft: { status: "ready" | "not-running" | "no-vault" | "no-include"; launchUrl?: string }; }
@@ -66,7 +73,7 @@ export const api = {
   taskReopen: (id: string) => req<unknown>("POST", `/api/task/${encodeURIComponent(id)}/reopen`, {}),
   initiatives: (status: string) => req<{ initiatives: InitiativeCard[] }>("GET", `/api/initiatives${qs({ status })}`),
   initiative: (id: string) => req<InitiativeDetail>("GET", `/api/initiative/${encodeURIComponent(id)}`),
-  initiativeSuggest: (id: string) => req<{ model: boolean; suggestions: InitiativeSuggestion[] }>("GET", `/api/initiative/${encodeURIComponent(id)}/suggest`),
+  initiativeSuggest: (id: string) => req<{ model: boolean; suggestions: InitiativeSuggestion[]; unloadable?: string }>("GET", `/api/initiative/${encodeURIComponent(id)}/suggest`),
   editInitiative: (id: string, patch: { title?: string; goal?: string; owner?: string }) => req<unknown>("POST", `/api/initiative/${encodeURIComponent(id)}/edit`, patch),
   allTasks: () => req<{ tasks: TaskRow[] }>("GET", `/api/tasks${qs({ status: "all", owner: "all" })}`),
   closeInitiative: (id: string, anyway: boolean) => req<unknown>("POST", `/api/initiative/${encodeURIComponent(id)}/close`, { anyway }),

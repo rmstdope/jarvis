@@ -1,5 +1,5 @@
 import { LLM_TIMEOUT_MS } from "../core/constants.ts";
-import { parseJsonObject, type CompleteOpts, type Provider } from "./types.ts";
+import { parseJsonObject, ProviderError, type CompleteOpts, type Provider, type ProviderErrorCode } from "./types.ts";
 
 export type Spawn = (args: string[], timeoutMs: number) => Promise<{ code: number; stdout: string; stderr: string }>;
 const defaultSpawn: Spawn = async (args, timeoutMs) => {
@@ -36,6 +36,49 @@ export function parseCopilotOutput(stdout: string): string {
  */
 export const COPILOT_CLI_DEFAULT = "default";
 
+/** The CLI reports every failure as text and an exit code, so its own wording is read here and nowhere else. */
+function copilotErrorCode(exit: number, output: string): ProviderErrorCode {
+  if (/is not available/i.test(output)) return "model-refused";
+  if (exit === 127 || /ECONNREFUSED|Unable to connect|Executable not found/i.test(output)) return "provider-unavailable";
+  return "provider-error";
+}
+
+function copilotSharedArgs(modelId: string, reasoningEffort?: string): { model: string[]; hardening: string[]; effort: string[] } {
+  return {
+    model: modelId === COPILOT_CLI_DEFAULT ? [] : ["--model", modelId],
+    hardening: ["--disable-builtin-mcps", "--no-custom-instructions"],
+    effort: reasoningEffort ? ["--reasoning-effort", reasoningEffort] : [],
+  };
+}
+
+/** Build the Copilot CLI arguments for a headless, one-shot completion. */
+export function copilotOneShotArgs(modelId: string, prompt: string, reasoningEffort?: string): string[] {
+  const shared = copilotSharedArgs(modelId, reasoningEffort);
+  return [
+    "copilot",
+    "-p", prompt,
+    ...shared.model,
+    "--silent",
+    "--output-format", "json",
+    "--no-color",
+    ...shared.hardening,
+    ...shared.effort,
+  ];
+}
+
+/** Build the Copilot CLI arguments for an ACP session. */
+export function copilotAcpArgs(modelId: string): string[] {
+  const shared = copilotSharedArgs(modelId);
+  return [
+    "copilot",
+    "--acp",
+    ...shared.model,
+    "--available-tools=",
+    ...shared.hardening,
+    "--no-auto-update",
+  ];
+}
+
 /** Headless GitHub Copilot CLI. Availability is PATH-only. Never --allow-all-tools. */
 export function copilotProvider(spawn: Spawn = defaultSpawn, which: (b: string) => string | null = (b) => Bun.which(b)): Provider {
   return {
@@ -44,10 +87,17 @@ export function copilotProvider(spawn: Spawn = defaultSpawn, which: (b: string) 
       return which("copilot") !== null;
     },
     async complete(modelId, prompt, opts: CompleteOpts = {}) {
-      const args = ["copilot", "-p", prompt, ...(modelId === COPILOT_CLI_DEFAULT ? [] : ["--model", modelId]), "--silent", "--output-format", "json", "--no-color", "--disable-builtin-mcps", "--no-custom-instructions"];
-      if (opts.reasoningEffort) args.push("--reasoning-effort", opts.reasoningEffort);
-      const r = await spawn(args, LLM_TIMEOUT_MS);
-      if (r.code !== 0) throw new Error(`copilot failed (${r.code}): ${(r.stderr || r.stdout).trim().slice(-400)}`);
+      const args = copilotOneShotArgs(modelId, prompt, opts.reasoningEffort);
+      let r: { code: number; stdout: string; stderr: string };
+      try {
+        r = await spawn(args, LLM_TIMEOUT_MS);
+      } catch (e) {
+        throw new ProviderError("provider-unavailable", e instanceof Error ? e.message : String(e));
+      }
+      if (r.code !== 0) {
+        const output = (r.stderr || r.stdout).trim().slice(-400);
+        throw new ProviderError(copilotErrorCode(r.code, output), `copilot failed (${r.code}): ${output}`);
+      }
       return parseCopilotOutput(r.stdout);
     },
   };

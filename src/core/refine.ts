@@ -7,7 +7,7 @@ import { appendSidecar, sidecarKeys } from "./sidecar.ts";
 import { maySendDocumentBodyToModel } from "./privacy.ts";
 import { nowIso } from "./util.ts";
 import type { Router } from "../providers/router.ts";
-import { parseJsonObject } from "../providers/types.ts";
+import { parseJsonObject, providerErrorCode, type ProviderErrorCode } from "../providers/types.ts";
 
 export interface RefineResult {
   candidates: number;
@@ -16,6 +16,7 @@ export interface RefineResult {
   malformedBatches: number;
   /** Why the first malformed batch failed (the model's refusal, or its unparseable answer). */
   firstError?: string;
+  firstErrorCode?: ProviderErrorCode;
   hallucinated: number;
   model: string | null;
   skipped?: string;
@@ -70,6 +71,7 @@ export async function refine(dataDir: string, router: Router | null, opts: { lim
       } catch (e) {
         res.malformedBatches++;
         res.firstError ??= (e as Error).message;
+        res.firstErrorCode ??= providerErrorCode(e);
         continue;
       }
       const byKey = new Map(batch.map((b) => [`${b.src}\t${b.dst}`, b]));

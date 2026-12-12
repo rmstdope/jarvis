@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { cpSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, readFileSync, readdirSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { commands } from "../src/cli.ts";
 import { listRoutes } from "../src/http.ts";
@@ -277,24 +277,6 @@ describe("cli end to end (subprocess)", () => {
     expect(a.out).toContain(`[${id}] Breathing`);
     expect(a.out).toContain(`fix: add or enable a [[model]] with quality = "high" in ${join(home, "models.toml")}`);
   });
-  test("ask with an unloadable models.toml names the file and points at jarvis doctor (jv-h6x)", () => {
-    const cases = {
-      "broken-toml.toml": '[[models]\nprovider = "local"\n',
-      "bad-effort.toml": '[[model]]\nprovider = "copilot"\nid = "gpt-5"\nreasoningEffort = "huge"\n',
-    };
-    for (const [name, text] of Object.entries(cases)) {
-      const mp = join(home, name);
-      writeFileSync(mp, text);
-      const p = Bun.spawnSync(["bun", "run", CLI, "ask", "zoom drift", "--data", data], {
-        stdout: "pipe", stderr: "pipe",
-        env: { ...process.env, JARVIS_HOME: home, JARVIS_MODELS: mp, JARVIS_EMBED_FAKE: "1" },
-      });
-      const out = new TextDecoder().decode(p.stdout) + new TextDecoder().decode(p.stderr);
-      expect(p.exitCode).toBe(1);
-      expect(out).toContain(`error: ${mp} could not be loaded: `);
-      expect(out).toContain("fix: run jarvis doctor, which names the broken entry and how to fix it");
-    }
-  });
   test("sync with an unloadable models.toml still syncs, warning with the file and a doctor fix line (jv-i52)", () => {
     const mp = join(home, "broken-sync.toml");
     writeFileSync(mp, '[[models]\nprovider = "local"\n');
@@ -323,5 +305,106 @@ describe("cli end to end (subprocess)", () => {
     expect(out).not.toContain("broken entry");
     expect(out).toMatch(/committed [1-9]\d* capture\(s\)/);
     expect(p.exitCode).toBe(0);
+  });
+});
+
+describe("an unloadable models.toml skips the model step and says so (jv-wbj)", () => {
+  const FIX = "fix: run jarvis doctor, which names the broken entry and how to fix it";
+  function withModels(models: string, ...args: string[]): { code: number; out: string; err: string } {
+    const p = Bun.spawnSync(["bun", "run", CLI, ...args, "--data", data], {
+      stdout: "pipe", stderr: "pipe",
+      env: { ...process.env, JARVIS_HOME: home, JARVIS_MODELS: models, JARVIS_EMBED_FAKE: "1", JARVIS_AUTHOR: "cli-tester", JARVIS_INBOX: join(home, "inbox") },
+    });
+    return { code: p.exitCode, out: new TextDecoder().decode(p.stdout), err: new TextDecoder().decode(p.stderr) };
+  }
+  const healthy = () => join(home, "models.toml");
+  let broken: string;
+  let docId: string;
+  let initiativeId: string;
+  /** The two lines that end a command's output when the file is broken. */
+  const note = (out: string, file: string = broken): void => {
+    const lines = out.trimEnd().split("\n");
+    expect(lines.at(-2)).toStartWith(`note: ${file} could not be loaded: `);
+    expect(lines.at(-2)).toEndWith("; model steps skipped");
+    expect(lines.at(-1)).toBe(FIX);
+    expect(out.match(/^note: /gm)!.length).toBe(1);
+  };
+  /** `args` print what they print with no model available, then the note, and exit 0. */
+  const skips = (...args: string[]): string => {
+    const usual = withModels(healthy(), ...args);
+    expect(usual.code).toBe(0);
+    expect(usual.out).not.toContain("note: ");
+    const r = withModels(broken, ...args);
+    expect(r.err).toBe("");
+    expect(r.code).toBe(0);
+    expect(r.out).toStartWith(usual.out);
+    note(r.out);
+    return usual.out;
+  };
+  beforeAll(() => {
+    broken = join(home, "broken-commands.toml");
+    writeFileSync(broken, '[[models]\nprovider = "local"\n');
+    docId = withModels(healthy(), "note", "Decided to replace the focus motor. Anna orders it.", "--title", "Focus motor meeting").out.match(/captured ([0-9A-Z]{26})/)![1];
+    initiativeId = withModels(healthy(), "initiative", "add", "Focus motor", "--goal", "A motor that does not hunt").out.match(/initiative ([0-9A-Z]{26})/)![1];
+    withModels(healthy(), "cleanup"); // so a second run has nothing left to change
+  });
+
+  test("enrich, refine and cleanup", () => {
+    expect(skips("enrich")).toContain("no summary model (Tier 0)");
+    skips("refine");
+    skips("cleanup");
+  });
+  test("initiative show and suggest", () => {
+    expect(skips("initiative", "show", initiativeId)).toContain("suggested — none: no model is available, so nothing is suggested (jarvis doctor shows why)");
+    expect(skips("initiative", "suggest", initiativeId)).toContain("no suggestions: no model is available (jarvis doctor shows why)");
+  });
+  test("ask answers without a model, and the note stands in for its own fix line", () => {
+    for (const [name, text] of Object.entries({ "broken-toml.toml": '[[models]\nprovider = "local"\n', "bad-effort.toml": '[[model]]\nprovider = "copilot"\nid = "gpt-5"\nreasoningEffort = "huge"\n' })) {
+      const mp = join(home, name);
+      writeFileSync(mp, text);
+      const r = withModels(mp, "ask", "focus motor", "--mode", "keyword");
+      expect(r.code).toBe(0);
+      expect(r.out).toStartWith("No chat model is available, so J.A.R.V.I.S. skipped the answer; these items match your question.\n\nSources:\n");
+      expect(r.out).toContain(`[${docId}] Focus motor meeting`);
+      expect(r.out).toContain("\n(model: none)\nnote: ");
+      expect(r.out.match(/^fix: /gm)!.length).toBe(1);
+      note(r.out, mp);
+    }
+  });
+  test("summarize keeps its no-model line, adds the note and exits 0; a real failure still exits 1", () => {
+    const r = withModels(broken, "summarize", docId);
+    expect(r.code).toBe(0);
+    expect(r.err).toBe("error: no synthesis model available for meeting summaries (Tier 0)\n");
+    note(r.out);
+    expect(withModels(healthy(), "summarize", docId).code).toBe(1);
+    const missing = withModels(broken, "summarize", "nope");
+    expect(missing.code).toBe(1);
+    expect(missing.err).toContain("doc nope not found");
+  });
+  test("scan-inbox prints the note once, after all folders", () => {
+    for (const slug of ["monday", "tuesday"]) {
+      const dir = join(home, "inbox", slug);
+      mkdirSync(dir, { recursive: true });
+      const file = join(dir, "talk.txt");
+      writeFileSync(file, `anna: the ${slug} motor hunts\n`);
+      const old = new Date(Date.now() - 3_600_000);
+      utimesSync(file, old, old);
+      utimesSync(dir, old, old);
+    }
+    const r = withModels(broken, "scan-inbox");
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("2 folder(s)");
+    expect(r.out).toContain("monday: failed (no synthesis model available for meeting summaries (Tier 0))");
+    note(r.out);
+  });
+  test("a JARVIS_MODELS naming a missing file gets that cause's own fix line", () => {
+    const r = withModels(join(home, "typo", "none.toml"), "enrich");
+    expect(r.code).toBe(0);
+    expect(r.out).toContain("JARVIS_MODELS names it, and it does not exist; model steps skipped\nfix: jarvis config preset <name>   or   ");
+  });
+  test("jarvis models still stops and names the file", () => {
+    const r = withModels(broken, "models");
+    expect(r.code).toBe(1);
+    expect(r.err).toContain(`error: ${broken} could not be loaded: `);
   });
 });

@@ -10,7 +10,7 @@ import { loadGlossary } from "./glossary.ts";
 import { maySendDocumentBodyToModel } from "./privacy.ts";
 import { enrichPrompt, enrichSummaryOnlyPrompt } from "./prompts.ts";
 import type { Router } from "../providers/router.ts";
-import { parseJsonObject, TruncationError, type ResolvedModel } from "../providers/types.ts";
+import { parseJsonObject, providerErrorCode, TruncationError, type ProviderErrorCode, type ResolvedModel } from "../providers/types.ts";
 
 export interface EnrichResult {
   enriched: number;
@@ -18,7 +18,7 @@ export interface EnrichResult {
   failed: number;
   model: string | null;
   stubsCreated: number;
-  details: { id: string; status: "enriched" | "skipped" | "failed" | "empty"; reason?: string }[];
+  details: { id: string; status: "enriched" | "skipped" | "failed" | "empty"; reason?: string; code?: ProviderErrorCode }[];
 }
 interface Extracted {
   summary: string;
@@ -197,7 +197,7 @@ export async function enrich(dataDir: string, router: Router | null, opts: Enric
         changed = true;
       } catch (e) {
         result.failed++;
-        result.details.push({ id, status: "failed", reason: (e as Error).message });
+        result.details.push({ id, status: "failed", reason: (e as Error).message, code: providerErrorCode(e) });
       }
     }
     result.stubsCreated = resolver.created.length;

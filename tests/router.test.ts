@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createRouter } from "../src/providers/router.ts";
 import { parseModelsToml, serializeModelsToml, detectModels } from "../src/providers/models.ts";
+import { OPENAI_DEFAULTS } from "../src/providers/openaiCompat.ts";
 import { parseJsonObject, TruncationError, type Provider } from "../src/providers/types.ts";
 import { parseCopilotOutput, copilotProvider, type Spawn } from "../src/providers/copilot.ts";
 import { listPresets, readPreset } from "../src/core/presets.ts";
@@ -63,12 +64,13 @@ describe("models.toml", () => {
     expect(cfg.models[3].extraBody).toEqual({ chat_template_kwargs: { enable_thinking: false } });
     expect(() => parseModelsToml('[[model]]\nprovider="copilot"\nid="x"\nreasoningEffort="bogus"\n')).toThrow(/reasoningEffort/);
     const again = parseModelsToml(serializeModelsToml(cfg));
-    expect(again).toEqual(cfg);
+    expect(again).toMatchObject({ preference: cfg.preference, models: cfg.models });
+    expect(again.ignored).toEqual([]);
     expect(parseModelsToml("").preference).toEqual(["local", "openai-compat", "copilot"]);
   });
   test("detection synthesizes a config", async () => {
     const cfg = await detectModels({ ollama: async () => ["qwen3-embedding:0.6b", "gemma4:26b", "qwen3:14b", "llama3:8b"], omlxModels: async () => ["Qwen3-30B"], copilotOnPath: () => true, openaiKey: () => true });
-    expect(cfg.models.map((m) => `${m.provider}:${m.id}:${m.quality}`)).toEqual(["local:gemma4:26b:high", "local:qwen3:14b:high", "local:llama3:8b:standard", "openai-compat:Qwen3-30B:high", "copilot:default:high", "openai-compat:gpt-4o:high"]);
+    expect(cfg.models.map((m) => `${m.provider}:${m.id}:${m.quality}`)).toEqual(["local:gemma4:26b:high", "local:qwen3:14b:high", "local:llama3:8b:standard", "openai-compat:Qwen3-30B:high", "copilot:default:high", `openai-compat:${OPENAI_DEFAULTS.model}:high`]);
     expect(cfg.models[5]).toMatchObject({ baseUrl: "https://api.openai.com/v1", apiKeyEnv: "OPENAI_API_KEY" });
     expect(cfg.models[0].bestFor).toEqual(["cleanup"]);
     expect(cfg.models[4].reasoningEffort).toBeUndefined();
@@ -236,5 +238,57 @@ describe("getRouter follows models.toml (jv-rs9)", () => {
       setRouterForTests(null);
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("loadRouter skips an unloadable models.toml (jv-wbj)", () => {
+  const withModels = async (text: string | null, run: (path: string) => Promise<void>): Promise<void> => {
+    const { mkdtempSync, rmSync, writeFileSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const { setRouterForTests } = await import("../src/providers/index.ts");
+    const dir = mkdtempSync(join(tmpdir(), "jv-wbj-"));
+    const mp = join(dir, "models.toml");
+    const prev = process.env.JARVIS_MODELS;
+    process.env.JARVIS_MODELS = mp;
+    try {
+      if (text !== null) writeFileSync(mp, text);
+      setRouterForTests(undefined);
+      await run(mp);
+    } finally {
+      if (prev === undefined) delete process.env.JARVIS_MODELS;
+      else process.env.JARVIS_MODELS = prev;
+      setRouterForTests(null);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  test("bad TOML and an invalid entry give no router and a note naming the file and the doctor fix", async () => {
+    const { loadRouter } = await import("../src/providers/index.ts");
+    for (const text of ['[[models]\nprovider = "local"\n', '[[model]]\nprovider = "copilot"\nid = "x"\nreasoningEffort = "huge"\n']) {
+      await withModels(text, async (mp) => {
+        const { router, note } = await loadRouter();
+        expect(router).toBeNull();
+        expect(note!.path).toBe(mp);
+        expect(note!.summary).toStartWith(`${mp} could not be loaded: `);
+        expect(note!.message).toBe(`${note!.summary}; model steps skipped`);
+        expect(note!.fix.command).toBe("jarvis doctor");
+      });
+    }
+  });
+  test("a JARVIS_MODELS naming a missing file carries that cause's own fix", async () => {
+    const { loadRouter } = await import("../src/providers/index.ts");
+    await withModels(null, async () => {
+      const { note } = await loadRouter();
+      expect(note!.fix.command).toBe("jarvis config preset <name>");
+    });
+  });
+  test("a loadable file gives the router and no note", async () => {
+    const { loadRouter } = await import("../src/providers/index.ts");
+    await withModels("", async () => {
+      const { router, note } = await loadRouter();
+      expect(router).not.toBeNull();
+      expect(note).toBeNull();
+    });
   });
 });

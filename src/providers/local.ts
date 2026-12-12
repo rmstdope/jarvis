@@ -1,5 +1,5 @@
 import { LLM_TIMEOUT_MS, OLLAMA_TAGS_CACHE_MS, OLLAMA_URL, PROBE_TIMEOUT_MS } from "../core/constants.ts";
-import { TruncationError, type CompleteOpts, type Provider } from "./types.ts";
+import { ProviderError, TruncationError, type CompleteOpts, type Provider } from "./types.ts";
 
 let tagsCache: { at: number; names: string[] } | null = null;
 
@@ -32,8 +32,14 @@ export function localProvider(base = OLLAMA_URL): Provider {
       const body: Record<string, unknown> = { model: modelId, messages: [{ role: "user", content: prompt }], stream: false, think: false, options: {} };
       if (opts.json) body.format = "json";
       if (opts.maxTokens) (body.options as Record<string, unknown>).num_predict = opts.maxTokens;
-      const r = await fetch(`${base}/api/chat`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(LLM_TIMEOUT_MS) });
-      if (!r.ok) throw new Error(`ollama chat failed: ${r.status} ${await r.text()}`);
+      let r: Response;
+      try {
+        r = await fetch(`${base}/api/chat`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(LLM_TIMEOUT_MS) });
+      } catch (e) {
+        if (e instanceof Error && e.name === "TimeoutError") throw e;
+        throw new ProviderError("provider-unavailable", e instanceof Error ? e.message : String(e));
+      }
+      if (!r.ok) throw new ProviderError(r.status === 404 ? "model-refused" : "provider-error", `ollama chat failed: ${r.status} ${await r.text()}`);
       const j = (await r.json()) as { message?: { content?: string }; done_reason?: string };
       if (j.done_reason === "length") throw new TruncationError();
       return j.message?.content ?? "";

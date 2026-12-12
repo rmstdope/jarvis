@@ -73,6 +73,8 @@ function dataDeps(test: string, closure: Set<string>, root: string): ((changed: 
   if (closure.has("src/cli.ts")) deps.push((c) => c === "docs/AGENT-INSTRUCTIONS.md"); // printed by `jarvis skill`
   if (closure.has("scripts/build-web.ts")) deps.push((c) => c.startsWith("web/"));
   if (closure.has("scripts/build-extension.ts")) deps.push((c) => c.startsWith("extension/"));
+  // Extension scripts a test imports by a computed path (they need Chrome's types), so no import closure has them.
+  if (src.includes("../extension/src/")) deps.push((c) => c.startsWith("extension/src/"));
   if (/fixtures/.test(src)) deps.push((c) => c.startsWith("tests/fixtures/"));
   // Any non-TypeScript file whose name the test mentions literally (AGENT-INSTRUCTIONS.md, a fixture, a preset…).
   deps.push((c) => !c.endsWith(".ts") && src.includes(c.split("/").pop()!));

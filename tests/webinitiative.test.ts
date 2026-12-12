@@ -171,6 +171,13 @@ describe("suggestions", () => {
     await boot("#/initiative/IA", { suggest: { model: true, suggestions: [] } });
     expect(box("Suggested").textContent).toContain("Nothing else seems to belong yet.");
   });
+  test("an unloadable models.toml is named instead of the list (jv-wbj)", async () => {
+    await boot("#/initiative/IA", { suggest: { model: false, suggestions: [], unloadable: "/home/mia/.jarvis/models.toml" } });
+    const line = box("Suggested").querySelector(".muted.jv-trow")!;
+    expect(line.textContent).toBe("Nothing is suggested: /home/mia/.jarvis/models.toml could not be loaded.");
+    expect(box("Suggested").textContent).not.toContain("Nothing else seems to belong yet.");
+    expect(box("Suggested").querySelectorAll("button").length).toBe(0);
+  });
   test("Accept: Accepting…, moves to Linked directly, says Linked to <title>, focus goes to the next one then the heading", async () => {
     await boot("#/initiative/IA", { suggest: sug });
     let release!: () => void;

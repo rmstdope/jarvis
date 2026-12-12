@@ -13,6 +13,7 @@ import { processContent } from "../src/core/sync.ts";
 import { readDocFile } from "../src/core/docs.ts";
 import { withDb } from "../src/core/db.ts";
 import { TruncationError } from "../src/providers/types.ts";
+import { ChatHttpError } from "../src/providers/openaiCompat.ts";
 import { fakeRouter, noRouter } from "./fakeRouter.ts";
 import { clearEmbedder, tmpDataDir, useFakeEmbedder } from "./helpers.ts";
 import "../src/core/passes.ts";
@@ -318,8 +319,8 @@ describe("process pipeline with passes", () => {
   test("a refused edge-judge is reported as a refine failure with doctor's fix; a garbled answer without it (jv-m9l)", async () => {
     for (const w of ["fix", "notes", "again"]) await ingest(t.dir, { source: "note", title: w, body: `camera firmware zoom drift ${w}`, author: "me" });
     const refusal = 'Model "gpt-4.1" from --model flag is not available.';
-    const r = await processContent(t.dir, { router: fakeRouter(() => { throw new Error(refusal); }, ["edge-judge"]) });
-    expect(r.failures).toEqual([{ step: "refine", failed: 1, reason: refusal, doctor: true }]);
+    const r = await processContent(t.dir, { router: fakeRouter(() => { throw new ChatHttpError(404, refusal, "openai-compat"); }, ["edge-judge"]) });
+    expect(r.failures).toEqual([{ step: "refine", failed: 1, reason: `openai-compat chat failed (404): ${refusal}`, doctor: true }]);
     const r2 = await processContent(t.dir, { router: fakeRouter(() => "not json", ["edge-judge"]) });
     expect(r2.failures).toEqual([{ step: "refine", failed: 1, reason: expect.any(String), doctor: false }]);
   });

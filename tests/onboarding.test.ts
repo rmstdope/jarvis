@@ -7,8 +7,11 @@ import { createRouter, defaultProviderFactory } from "../src/providers/router.ts
 import { setRouterForTests } from "../src/providers/index.ts";
 import { parseCopilotModelCatalog, readCopilotModelCatalog } from "../src/providers/copilot.ts";
 import { doctor, checkSqliteVec, checkJarvisCommand, formatDoctor } from "../src/core/doctor.ts";
+import { setEmbedderForTests } from "../src/core/embed.ts";
+import { ChatHttpError } from "../src/providers/openaiCompat.ts";
+import { EMBEDDING_DIMS, OMLX_EMBED_MODEL, OMLX_URL, OLLAMA_EMBED_MODEL } from "../src/core/constants.ts";
 import { init } from "../src/core/init.ts";
-import { loadConfig, resetConfigCache } from "../src/core/config.ts";
+import { loadConfig, resetConfigCache, saveConfig } from "../src/core/config.ts";
 import { ingest } from "../src/core/ingest.ts";
 import type { SlidecraftStatus } from "../src/core/presentations.ts";
 import { stepFailure } from "../src/core/sync.ts";
@@ -71,7 +74,7 @@ describe("doctor", () => {
     expect(byName["user-config"]).toMatchObject({ status: "fail", fix: "jarvis init" });
     expect(byName["data-dir"].status).toBe("fail");
     expect(byName["embedding-server"].status).toBe("ok");
-    expect(byName["embed-model"].detail).toContain("512");
+    expect(byName["embed-model"].detail).toContain(String(EMBEDDING_DIMS));
     expect(r0.summary.healthy).toBe(false);
     expect(formatDoctor(r0)).toContain("fix: jarvis init");
     // malformed config
@@ -100,14 +103,31 @@ describe("doctor", () => {
     expect(n2.whisper.status).toBe("warn");
     expect(r2.summary.healthy).toBe(true);
   });
+  test("embedding guidance uses pinned dimensions, models, and server URL", async () => {
+    setEmbedderForTests({ name: "omlx", model: OMLX_EMBED_MODEL, available: async () => false, embed: async () => [] });
+    const omlx = (await doctor({ coreOnly: true })).checks.find((c) => c.name === "embedding-server")!;
+    expect(omlx.fix).toBe(`start oMLX on ${OMLX_URL} or set JARVIS_OMLX_URL`);
+
+    setEmbedderForTests({ name: "ollama", model: OLLAMA_EMBED_MODEL, available: async () => false, embed: async () => [] });
+    const ollama = (await doctor({ coreOnly: true })).checks.find((c) => c.name === "embedding-server")!;
+    expect(ollama.fix).toContain(`ollama pull ${OLLAMA_EMBED_MODEL}`);
+
+    setEmbedderForTests({ name: "omlx", model: OMLX_EMBED_MODEL, available: async () => true, embed: async () => [] });
+    const mismatch = (await doctor({ coreOnly: true, embedProbe: async () => EMBEDDING_DIMS + 1 })).checks.find((c) => c.name === "embed-model")!;
+    expect(mismatch.detail).toContain(`expected ${EMBEDDING_DIMS}`);
+    expect(mismatch.fix).toBe(`the embedding contract is ${EMBEDDING_DIMS} dims after truncation; check the embedder implementation`);
+  });
   test("models-config warns about a [[models]] table and an unknown provider the parser ignores", async () => {
     const mp = join(home, "models.toml");
-    writeFileSync(mp, 'preference = ["local"]\n\n[[models]]\nprovider = "local"\nid = "qwen3:8b"\n\n[[model]]\nprovider = "ollama"\nid = "gemma4:26b"\n\n[[model]]\nprovider = "local"\nid = "qwen3:14b"\n');
+    writeFileSync(mp, 'preference = ["local", "elsewhere"]\n\n[[models]]\nprovider = "local"\nid = "qwen3:8b"\n\n[[model]]\nprovider = "ollama"\nid = "gemma4:26b"\n\n[[model]]\nprovider = "local"\nid = "qwen3:invalid-metadata"\nquality = "excellent"\nbestFor = ["not-a-task"]\n\n[[model]]\nprovider = "local"\nid = "qwen3:14b"\n');
     const check = (await doctor({ coreOnly: true })).checks.find((c) => c.name === "models-config")!;
     expect(check.status).toBe("warn");
     expect(check.detail).toContain(mp);
     expect(check.detail).toContain("[[models]]");
     expect(check.detail).toContain('provider "ollama" (gemma4:26b)');
+    expect(check.detail).toContain('preference entry "elsewhere"');
+    expect(check.detail).toContain('quality "excellent"');
+    expect(check.detail).toContain('bestFor "not-a-task"');
     expect(check.detail).not.toContain("qwen3:14b");
     expect(check.fix).toContain("[[model]]");
     expect(check.fix).toContain("local, copilot or openai-compat");
@@ -145,6 +165,65 @@ describe("doctor", () => {
   });
   test("parseModelsToml drops a [[model]] with an empty id, as doctor reports it (jv-cdi)", () => {
     expect(parseModelsToml('[[model]]\nprovider = "local"\nid = ""\n').models).toEqual([]);
+  });
+  test("parseModelsToml reports every ignored models.toml input in the parse result", () => {
+    const cases: {
+      name: string;
+      text: string;
+      ignored: string[];
+      models: ReturnType<typeof parseModelsToml>["models"];
+      preference?: ReturnType<typeof parseModelsToml>["preference"];
+    }[] = [
+      { name: "the [[models]] table", text: '[[models]]\nprovider = "local"\nid = "ignored"\n', ignored: ["the [[models]] table"], models: [] },
+      { name: "the models key", text: 'models = []\n', ignored: ["the models key"], models: [] },
+      { name: "the [model] table", text: '[model]\nprovider = "local"\nid = "ignored"\n', ignored: ["the [model] table"], models: [] },
+      { name: "a non-table model entry", text: 'model = ["ignored"]\n', ignored: ["the [[model]] #1 is not a table"], models: [] },
+      { name: "missing provider and id", text: "[[model]]\n", ignored: ["the [[model]] #1 missing provider and id"], models: [] },
+      { name: "missing provider", text: '[[model]]\nid = "m"\n', ignored: ['the [[model]] with id "m" missing provider'], models: [] },
+      { name: "provider that is not a string", text: '[[model]]\nprovider = 1\nid = "m"\n', ignored: ['the [[model]] with id "m" whose provider is empty or not a string'], models: [] },
+      { name: "empty provider", text: '[[model]]\nprovider = ""\nid = "m"\n', ignored: ['the [[model]] with id "m" whose provider is empty or not a string'], models: [] },
+      { name: "non-string provider and missing id", text: "[[model]]\nprovider = 1\n", ignored: ["the [[model]] #1 missing id, with a provider that is empty or not a string"], models: [] },
+      { name: "missing provider and non-string id", text: "[[model]]\nid = 1\n", ignored: ["the [[model]] #1 missing provider, with an id that is empty or not a string"], models: [] },
+      { name: "both provider and id are invalid", text: '[[model]]\nprovider = 1\nid = ""\n', ignored: ["the [[model]] #1 whose provider and id are empty or not strings"], models: [] },
+      { name: "missing id", text: '[[model]]\nprovider = "local"\n', ignored: ['the [[model]] with provider "local" missing id'], models: [] },
+      { name: "id that is not a string", text: '[[model]]\nprovider = "local"\nid = 1\n', ignored: ['the [[model]] with provider "local" whose id is empty or not a string'], models: [] },
+      { name: "empty id", text: '[[model]]\nprovider = "local"\nid = ""\n', ignored: ['the [[model]] with provider "local" whose id is empty or not a string'], models: [] },
+      { name: "unknown provider", text: '[[model]]\nprovider = "ollama"\nid = "m"\n', ignored: ['the [[model]] with provider "ollama" (m)'], models: [] },
+      { name: "unknown provider and missing id", text: '[[model]]\nprovider = "ollama"\n', ignored: ['the [[model]] with provider "ollama" missing id'], models: [] },
+      {
+        name: "invalid quality",
+        text: '[[model]]\nprovider = "local"\nid = "m"\nquality = "excellent"\n',
+        ignored: ['the [[model]] with provider "local" (m) has invalid quality "excellent"'],
+        models: [{ provider: "local", id: "m", quality: "standard" }],
+      },
+      {
+        name: "unknown preference entry",
+        text: 'preference = ["local", "elsewhere"]\n',
+        ignored: ['preference entry "elsewhere"'],
+        models: [],
+        preference: ["local"],
+      },
+      { name: "preference value that is not an array", text: 'preference = "local"\n', ignored: ["the preference value"], models: [] },
+      {
+        name: "unknown bestFor",
+        text: '[[model]]\nprovider = "local"\nid = "m"\nbestFor = ["summary", "not-a-task"]\n',
+        ignored: ['the [[model]] with provider "local" (m) has unknown bestFor "not-a-task"'],
+        models: [{ provider: "local", id: "m", quality: "standard", bestFor: ["summary"] }],
+      },
+      {
+        name: "unknown reasoningEffortByTask task",
+        text: '[[model]]\nprovider = "copilot"\nid = "m"\nreasoningEffortByTask = { summary = "high", not-a-task = "low" }\n',
+        ignored: ['the [[model]] with provider "copilot" (m) has unknown reasoningEffortByTask "not-a-task"'],
+        models: [{ provider: "copilot", id: "m", quality: "standard", reasoningEffort: undefined, reasoningEffortByTask: { summary: "high" } }],
+      },
+    ];
+
+    for (const c of cases) {
+      const parsed = parseModelsToml(c.text);
+      expect(parsed.ignored, c.name).toEqual(c.ignored);
+      expect(parsed.models, c.name).toEqual(c.models);
+      if (c.preference !== undefined) expect(parsed.preference, c.name).toEqual(c.preference);
+    }
   });
   test("a models.toml doctor cannot read is reported in models-config, not thrown (jv-3ah)", async () => {
     const mp = join(home, "models.toml");
@@ -341,6 +420,37 @@ describe("doctor: a Copilot model id the account refuses (jv-5el)", () => {
     expect(r.checks.find((x) => x.name === "models-tasks")).toBeUndefined();
   });
 
+  test("a chatModel missing from the Copilot catalog fails even with no Copilot models.toml entries", async () => {
+    saveConfig({ chatModel: "gpt-4.1" });
+    setRouterForTests(await copilotRouter([]));
+    const r = await doctor({ coreOnly: true, which: (b) => `/bin/${b}`, copilotCatalog: async () => ["gpt-5-mini"] });
+    const c = r.checks.find((x) => x.name === "copilot-model");
+    expect(c).toMatchObject({ status: "fail", detail: 'the Copilot CLI does not offer model "gpt-4.1"' });
+    expect(c!.fix).toBe("jarvis config set-chat-model default");
+  });
+
+  test("a refused JARVIS_CHAT_MODEL is fixed by unsetting it, since it overrides config", async () => {
+    const before = process.env.JARVIS_CHAT_MODEL;
+    process.env.JARVIS_CHAT_MODEL = "gpt-4.1";
+    try {
+      setRouterForTests(await copilotRouter([]));
+      const r = await doctor({ coreOnly: true, which: (b) => `/bin/${b}`, copilotCatalog: async () => ["gpt-5-mini"] });
+      expect(r.checks.find((x) => x.name === "copilot-model")!.fix).toBe("unset JARVIS_CHAT_MODEL");
+    } finally {
+      if (before === undefined) delete process.env.JARVIS_CHAT_MODEL;
+      else process.env.JARVIS_CHAT_MODEL = before;
+    }
+  });
+
+  test("a refused models.toml id and a refused chatModel each get a fix, both needed", async () => {
+    saveConfig({ chatModel: "gpt-4.1-mini" });
+    setRouterForTests(await copilotRouter(["gpt-4.1"]));
+    const r = await doctor({ coreOnly: true, which: (b) => `/bin/${b}`, copilotCatalog: async () => ["gpt-5-mini"] });
+    const c = r.checks.find((x) => x.name === "copilot-model")!;
+    expect(c.detail).toBe('the Copilot CLI does not offer model "gpt-4.1", "gpt-4.1-mini"');
+    expect(c.fix).toMatch(/^set id = "default" for gpt-4\.1 in .+   or   jarvis config preset <name>   and   jarvis config set-chat-model default$/);
+  });
+
   test("beside an offered id, only the refused one is failed and the offered one is listed", async () => {
     setRouterForTests(await copilotRouter(["gpt-4.1", "gpt-5-mini"]));
     const r = await doctor({ coreOnly: true, which: (b) => `/bin/${b}`, copilotCatalog: async () => ["gpt-5-mini"] });
@@ -418,7 +528,7 @@ describe("doctor: an openai-compat model id the server refuses (jv-6sk)", () => 
     setRouterForTests(await compatRouter(["gone"]));
     const r = await doctor({ coreOnly: true, which: (b) => `/bin/${b}` });
     expect(r.checks.find((x) => x.name === "openai-model")).toMatchObject({ status: "fail", detail: 'the server refuses model "gone": The model `gone` does not exist or you do not have access to it.' });
-    expect(stepFailure("enrich", 1, "openai-compat chat failed (404): The model `gone` does not exist or you do not have access to it.").doctor).toBe(true);
+    expect(stepFailure("enrich", 1, new ChatHttpError(404, "The model `gone` does not exist or you do not have access to it.", "openai-compat")).doctor).toBe(true);
   });
 
   test("a server error or a timeout is a warning, not a refused id, and the model stays available", async () => {
