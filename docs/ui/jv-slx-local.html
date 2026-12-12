@@ -1,0 +1,150 @@
+<!doctype html>
+<!--
+  The house frame of a detailed drawing (cb-buko; the agreed look is docs/ui/cb-buko-tabs.html and
+  cb-buko-states.html). scripts/ux-sheet fills the two marker lines below; nothing else writes here.
+  Every class starts with `ux-' and only `body' is styled by element, so what is drawn inside a tab
+  keeps the product's own look.
+-->
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Which models count as local? · Keeping meeting transcripts off cloud models</title>
+<style>
+  body{margin:0;padding:1px 8px;background:#f4f4f5}
+  .ux-page{max-width:980px;margin:14px auto 30px;background:#fff;border:1px solid #e4e4e7;border-radius:10px}
+  .ux-head,.ux-tabs,.ux-intro{font-family:system-ui,-apple-system,sans-serif;line-height:normal;text-align:left;color:#18181b}
+  .ux-head{padding:14px 16px 0}
+  .ux-work{font-size:12px;color:#71717a;text-transform:uppercase;letter-spacing:.04em}
+  .ux-heading{margin:2px 0 10px;font-size:19px}
+  .ux-tabrow{position:relative}
+  .ux-tabrow::before,.ux-tabrow::after{content:"";position:absolute;top:0;bottom:1px;width:44px;pointer-events:none;opacity:0}
+  .ux-tabrow::before{left:0;background:linear-gradient(to left,rgba(255,255,255,0),#fff)}
+  .ux-tabrow::after{right:0;background:linear-gradient(to right,rgba(255,255,255,0),#fff)}
+  .ux-tabrow.ux-more-left::before,.ux-tabrow.ux-more-right::after{opacity:1}
+  .ux-tabs{display:flex;gap:4px;border-bottom:1px solid #e4e4e7;padding:0 16px;overflow-x:auto}
+  .ux-tab{flex:none;border:0;border-radius:0;background:none;margin:0;font:inherit;font-size:14px;padding:8px 12px;color:#52525b;border-bottom:2px solid transparent;cursor:pointer;white-space:nowrap}
+  .ux-tab[aria-selected="true"]{color:#18181b;border-bottom-color:#7c3aed;font-weight:600}
+  .ux-tag{display:inline-block;font-size:11px;border-radius:999px;padding:1px 7px;margin-left:6px;font-weight:600}
+  .ux-rec{background:#ede9fe;color:#5b21b6}
+  .ux-agreed{background:#dcfce7;color:#166534}
+  .ux-panel[hidden]{display:none!important}
+  .ux-intro{padding:12px 16px 4px}
+  .ux-name{margin:0;font-size:16px}
+  .ux-cost{margin:3px 0 0;font-size:13px;color:#52525b}
+  .ux-why{margin:3px 0 0;font-size:13px;color:#5b21b6}
+  .ux-draw{padding:12px 16px 16px}
+</style></head><body>
+
+<style>
+.t{background:#0c1626;color:#d6e2f0;font:13px/1.55 ui-monospace,Menlo,monospace;border-radius:8px;padding:14px 16px;white-space:pre-wrap;word-break:break-word;margin:10px 0}
+.t .p{color:#7fb3ff}.t .d{color:#8a9bb3}.t .w{color:#f5c26b}.t .n{color:#8de0b0}
+.lbl{font:600 12px system-ui;color:#64748b;margin-top:14px;text-transform:uppercase;letter-spacing:.04em}
+.box{border:1px solid #d0d7e2;border-radius:8px;padding:12px 14px;margin:8px 0;font:14px/1.5 system-ui}
+.box b{display:block;margin-bottom:4px}
+.yes{color:#15803d;font-weight:600}.no{color:#b91c1c;font-weight:600}
+.note{background:#fff7e6;border:1px solid #f0d9a8;border-radius:6px;padding:8px 12px;font:13px/1.45 system-ui;color:#5b4511;margin:8px 0}
+.chat{border:1px solid #d0d7e2;border-radius:10px;max-width:560px;font:14px/1.5 system-ui;overflow:hidden}
+.chat .h{background:#f3f4f6;padding:8px 12px;font-weight:600;border-bottom:1px solid #d0d7e2}
+.chat .b{padding:12px}
+.chat .u{background:#eef4ff;border-radius:8px;padding:8px 10px;margin:6px 0 6px 60px}
+.chat .a{background:#f8fafc;border-radius:8px;padding:8px 10px;margin:6px 60px 6px 0}
+.chat .in{border-top:1px solid #d0d7e2;padding:8px 12px;color:#94a3b8}
+</style>
+<div class="ux-page">
+<header class="ux-head">
+<div class="ux-work">Keeping meeting transcripts off cloud models</div>
+<h1 class="ux-heading">Which models count as local?</h1>
+</header>
+<div class="ux-tabrow"><div class="ux-tabs" role="tablist">
+<button type="button" class="ux-tab" role="tab" data-ux-tab="A" id="ux-tab-A" aria-controls="ux-panel-A" aria-selected="true" tabindex="0">A — By where it runs<span class="ux-tag ux-rec">Recommended</span><span class="ux-tag ux-agreed">Agreed</span></button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="B" id="ux-tab-B" aria-controls="ux-panel-B" aria-selected="false" tabindex="-1">B — Only the built-in local runner</button>
+<button type="button" class="ux-tab" role="tab" data-ux-tab="C" id="ux-tab-C" aria-controls="ux-panel-C" aria-selected="false" tabindex="-1">C — The team marks each model</button>
+</div></div>
+<section class="ux-panel" role="tabpanel" id="ux-panel-A" aria-labelledby="ux-tab-A">
+<div class="ux-intro">
+<h2 class="ux-name">A — By where it runs<span class="ux-tag ux-rec">Recommended</span><span class="ux-tag ux-agreed">Agreed</span></h2>
+<p class="ux-cost">J.A.R.V.I.S. decides from the address: a team that runs Ollama on another machine loses meetings</p>
+<p class="ux-why">Recommended: It matches what a user means by &quot;local&quot;: the transcript never leaves this computer</p>
+</div>
+<div class="ux-draw">
+<div class="box"><b>Counts as local: anything running on this computer</b>
+Ollama on this Mac <span class="yes">local</span><br>
+oMLX on this Mac (127.0.0.1:8000) <span class="yes">local</span><br>
+Ollama on a team server (JARVIS_OLLAMA_URL=http://gpu-box:11434) <span class="no">cloud</span><br>
+GitHub Copilot CLI, OpenAI-compatible API <span class="no">cloud</span></div>
+<div class="note">The transcript leaves this computer only when the team allows it.</div>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-B" aria-labelledby="ux-tab-B" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">B — Only the built-in local runner</h2>
+<p class="ux-cost">oMLX teams lose meeting summaries, enrichment, cleanup and answers, though oMLX never leaves the Mac</p>
+</div>
+<div class="ux-draw">
+<div class="box"><b>Counts as local: the Ollama provider only, wherever it points</b>
+Ollama on this Mac <span class="yes">local</span><br>
+oMLX on this Mac (127.0.0.1:8000) <span class="no">cloud</span><br>
+Ollama on a team server <span class="yes">local</span><br>
+GitHub Copilot CLI, OpenAI-compatible API <span class="no">cloud</span></div>
+<div class="note">This is what the half-built version does today.</div>
+</div>
+</section>
+<section class="ux-panel" role="tabpanel" id="ux-panel-C" aria-labelledby="ux-tab-C" hidden>
+<div class="ux-intro">
+<h2 class="ux-name">C — The team marks each model</h2>
+<p class="ux-cost">one more setting to learn; a model nobody marked counts as cloud</p>
+</div>
+<div class="ux-draw">
+<div class="box"><b>Counts as local: a model marked local = true in ~/.jarvis/models.toml</b>
+<div class="t">[[model]]
+provider = "openai-compat"
+id = "qwen3-30b"
+url = "http://127.0.0.1:8000/v1"
+<span class="n">local = true</span></div>
+oMLX on this Mac <span class="yes">local</span> once marked · anything unmarked <span class="no">cloud</span></div>
+</div>
+</section>
+</div>
+<script>
+// Tabs: one panel on screen, the left and right arrow keys move between them, nothing persists.
+(function(){
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('.ux-tabs > .ux-tab'));
+  if (!tabs.length) return;
+  var row = tabs[0].parentNode, wrap = row.parentNode;
+  function selected(){ return tabs.findIndex(function(t){ return t.getAttribute('aria-selected') === 'true'; }); }
+  // A faded edge on whichever side has tabs out of view.
+  function fade(){
+    wrap.classList.toggle('ux-more-left', row.scrollLeft > 1);
+    wrap.classList.toggle('ux-more-right', row.scrollLeft + row.clientWidth < row.scrollWidth - 1);
+  }
+  // Scrolls the row alone: scrollIntoView would move the page too.
+  function reveal(tab){
+    var t = tab.getBoundingClientRect(), r = row.getBoundingClientRect();
+    if (t.left < r.left) row.scrollLeft -= r.left - t.left + 16;
+    else if (t.right > r.right) row.scrollLeft += t.right - r.right + 16;
+    fade();
+  }
+  function select(i){
+    tabs.forEach(function(t, n){
+      t.setAttribute('aria-selected', n === i ? 'true' : 'false');
+      t.tabIndex = n === i ? 0 : -1;
+      document.getElementById(t.getAttribute('aria-controls')).hidden = n !== i;
+    });
+    reveal(tabs[i]);
+  }
+  tabs.forEach(function(t, i){ t.addEventListener('click', function(){ select(i); }); });
+  document.addEventListener('keydown', function(e){
+    var step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+    if (!step || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    // A control a drawing carries (a field, a button, a slider) keeps its own arrows.
+    if (e.target.closest && e.target.closest('.ux-draw')) return;
+    e.preventDefault();
+    var focused = tabs.indexOf(document.activeElement) >= 0;
+    var i = (selected() + step + tabs.length) % tabs.length;
+    select(i);
+    if (focused) tabs[i].focus({preventScroll: true});
+  });
+  row.addEventListener('scroll', fade);
+  window.addEventListener('resize', fade);
+  window.addEventListener('load', function(){ reveal(tabs[selected()]); });
+  reveal(tabs[selected()]);
+})();
+</script></body></html>
