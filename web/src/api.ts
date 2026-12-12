@@ -65,6 +65,7 @@ export const api = {
   /** The entries of one folder for the chat box's @ completion ("" is the team content; rejects with 404 when it can't be opened). */
   chatPaths: (dir: string) => req<{ entries: { name: string; dir: boolean }[] }>("GET", `/api/chat/paths${qs({ dir })}`),
   chatStatus: () => req<{ available: boolean }>("GET", "/api/chat/status"),
+  chatNote: (id: string) => req<{ note: string | null }>("GET", `/api/chat/note${qs({ id })}`),
   chatChanges: (cid: string) => req<{ changes: WebChange[] }>("GET", `/api/chat/conversations/${encodeURIComponent(cid)}/changes`),
   undoChange: (cid: string, id: string) => req<{ change: WebChange; changes?: WebChange[] }>("POST", `/api/chat/conversations/${encodeURIComponent(cid)}/changes/${encodeURIComponent(id)}/undo`, {}),
   undoAll: (cid: string, turn?: string) => req<{ changes: WebChange[]; error?: string }>("POST", `/api/chat/conversations/${encodeURIComponent(cid)}/changes/undo-all`, { turn }),

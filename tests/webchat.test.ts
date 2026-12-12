@@ -1178,3 +1178,32 @@ describe("code blocks in answers (jv-rtp)", () => {
     expect(document.activeElement).toBe(q(".jv-answer .jv-copy"));
   });
 });
+
+describe("a chat on a meeting the model may not read (jv-slx)", () => {
+  const NOTE = "Your team doesn't allow sending meeting transcripts to the model I'm using, so I can only see this meeting's title.";
+  const tick = () => new Promise((r) => setTimeout(r, 20));
+
+  test("says so above the conversation from the moment it opens, and only there", async () => {
+    env.routes.set("GET /api/chat/note", (_b, req) => ({ json: { note: req.path.includes("id=M1") ? NOTE : null } }));
+    const chat = await setup();
+    expect(q(".jv-held")).toBeNull();
+    chat.askAbout({ type: "item", ids: ["M1"] }, "Standup 3 Dec");
+    await tick();
+    expect(q(".jv-col").firstElementChild!.textContent).toBe(NOTE);
+    input().value = "What did we decide?";
+    key(input(), "Enter");
+    await tick();
+    expect(q(".jv-col").firstElementChild!.textContent).toBe(NOTE);
+    expect(qa(".jv-msg").length).toBe(2);
+    (q(".jv-attach button") as HTMLButtonElement).click();
+    await tick();
+    expect(q(".jv-held")).toBeNull();
+  });
+  test("draws nothing on another item", async () => {
+    env.routes.set("GET /api/chat/note", () => ({ json: { note: null } }));
+    const chat = await setup();
+    chat.askAbout({ type: "item", ids: ["D1"] }, "Doc one");
+    await tick();
+    expect(q(".jv-held")).toBeNull();
+  });
+});

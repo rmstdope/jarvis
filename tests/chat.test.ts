@@ -332,6 +332,7 @@ describe("chat service", () => {
     const itemPrompt = svc.buildPrompt(scoped, "summarize this");
     expect(itemPrompt.prompt).toContain(`[${meeting.id}] Weekly sync`);
     expect(itemPrompt.prompt).not.toContain("private meeting transcript");
+    expect(itemPrompt.prompt).toContain(`"I can't read this meeting's transcript: your team keeps transcripts off the model I'm using. I can only see its title, "Weekly sync"."`);
     const attachmentPrompt = svc.buildPrompt(scoped, "capture this", [
       { name: "call.vtt", bytes: new TextEncoder().encode("private attached transcript") },
     ]);
@@ -340,8 +341,23 @@ describe("chat service", () => {
     const { mkdirSync, writeFileSync } = await import("node:fs");
     mkdirSync(join(t.dir, "config"), { recursive: true });
     writeFileSync(join(t.dir, "config", "team.toml"), "[privacy]\ntranscripts_to_cloud = true\n");
-    expect(svc.buildPrompt(scoped, "summarize this").prompt).toContain("private meeting transcript");
+    const allowed = svc.buildPrompt(scoped, "summarize this").prompt;
+    expect(allowed).toContain("private meeting transcript");
+    expect(allowed).not.toContain("I can't read this meeting's transcript");
     await svc.shutdown();
+  });
+  test("the note of a chat on a meeting the team keeps off cloud models, and of nothing else (jv-slx)", async () => {
+    const meeting = await ingest(t.dir, { source: "meeting", title: "Weekly sync", body: "private", author: "me" });
+    const other = await ingest(t.dir, { source: "note", title: "Note", body: "text", author: "me" });
+    const ctx = { dataDir: t.dir, chatDeps: { spawn } };
+    const note = async (id: string) => ((await (await handle(new Request(`http://127.0.0.1:7281/api/chat/note?id=${id}`), ctx)).json()) as { note: string | null }).note;
+    expect(await note(meeting.id)).toBe("Your team doesn't allow sending meeting transcripts to the model I'm using, so I can only see this meeting's title.");
+    expect(await note(other.id)).toBeNull();
+    expect(await note("nope")).toBeNull();
+    const { mkdirSync, writeFileSync } = await import("node:fs");
+    mkdirSync(join(t.dir, "config"), { recursive: true });
+    writeFileSync(join(t.dir, "config", "team.toml"), "[privacy]\ntranscripts_to_cloud = true\n");
+    expect(await note(meeting.id)).toBeNull();
   });
   test("HTTP routes stream NDJSON and map errors", async () => {
     const ctx = { dataDir: t.dir, chatDeps: { spawn } };

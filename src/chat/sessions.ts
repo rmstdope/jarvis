@@ -25,7 +25,12 @@ export const CHAT_SNIPPET_CHARS = 8_000;
 export const CHAT_RESULTS = 6;
 export const CHAT_MAX_TERMS = 8;
 export const CHAT_IDLE_MS = 60 * 60_000;
+/** The chat agent is the Copilot CLI, which never runs on this computer. */
 const CHAT_MODEL_POLICY = { local: false };
+/** Shown above a chat opened on a meeting whose transcript the agent may not read (jv-slx). */
+export const MEETING_NOTE = "Your team doesn't allow sending meeting transcripts to the model I'm using, so I can only see this meeting's title.";
+/** What the agent is told instead of that meeting's transcript, so it says why rather than calling the meeting empty. */
+const heldMeetingRule = (title: string): string => `(You may not read this meeting's transcript, so you have only its title. When asked about the meeting, say you can't read the transcript and why, in your own words, for example: "I can't read this meeting's transcript: your team keeps transcripts off the model I'm using. I can only see its title, "${title}"." Never say the meeting is empty or guess what was said.)`;
 
 export type ChatScope = { type: "jarvis" | "item" | "briefing" | "initiative"; ids: string[] };
 export type ChatEvent =
@@ -235,6 +240,11 @@ export class ChatService {
     const p = readPresentation(this.dataDir, id);
     return p ? { title: p.frontmatter.title, body: p.body, source: "presentation" } : null;
   }
+  /** The note for a chat about item `id`: set only for a meeting the team keeps off the agent's model. */
+  heldNote(id: string): string | null {
+    const d = readDocFile(this.dataDir, id);
+    return d && !maySendDocumentBodyToModel(this.dataDir, CHAT_MODEL_POLICY, d.frontmatter.source) ? MEETING_NOTE : null;
+  }
   /** The prompt of a turn: tool rules on the first turn, the question, and a line per attached file. */
   buildPrompt(s: ChatSession, message: string, files: ChatFile[] = []): { prompt: string; sources: ChatSession["sources"] } {
     const r = this.buildQuestion(s, message);
@@ -295,7 +305,7 @@ export class ChatService {
         title = b.title;
         body = b.body;
       }
-      const readableBody = maySendDocumentBodyToModel(this.dataDir, CHAT_MODEL_POLICY, source) ? body.slice(0, CHAT_GROUNDED_BODY_CHARS) : "";
+      const readableBody = maySendDocumentBodyToModel(this.dataDir, CHAT_MODEL_POLICY, source) ? body.slice(0, CHAT_GROUNDED_BODY_CHARS) : heldMeetingRule(title);
       return { prompt: `You are discussing one ${s.scope.type} from a team knowledge base. ${scopeRule(s.scope.type, id)}\n\n[${id}] ${title}\n\n${readableBody}\n\n---\nUser: ${message}`, sources: s.sources };
     }
     return { prompt: message, sources: [] };
